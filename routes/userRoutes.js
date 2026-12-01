@@ -27,6 +27,7 @@ const { requireOwnSubscription } = require("../middlewares/subscriptionAccess");
 // Customers only reach their own records (staff: HQ any, partners their own customers).
 const {
   ownCustomerParam,
+  ownCustomerQuery,
   ownOrderParam,
   ownCustomerInBody,
   ownProfileAddresses,
@@ -923,7 +924,7 @@ router.post("/address/add-new/:id", ownCustomerParam("id"), profileController.ad
  *       401:
  *         description: Unauthorized
  */
-router.get("/address/view-all", profileController.getAllAddress);
+router.get("/address/view-all", ownCustomerQuery("userId"), profileController.getAllAddress);
 // router.get('/product', profileController.productController);
 
 /**
