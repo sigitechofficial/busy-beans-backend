@@ -292,7 +292,7 @@ exports.otpVerification = catchAsync(async (req, res, next) => {
 
   // 2) Check if user exists && password is correct
   const customer = await user.findOne({
-    where: { id },
+    where: { id, deleted: 0 },
     include: {
       model: address,
       attributes: {
@@ -364,11 +364,15 @@ exports.otpVerification = catchAsync(async (req, res, next) => {
       input.address = customerAddress;
       return createSendToken(input, 200, req, res, req.body?.tokenId);
     }
+    const resetToken =
+      context === "forgot_password"
+        ? await REDIS.grantPasswordReset("user", customer.id)
+        : undefined;
     return res.status(200).json(
       response({
         data: {
           message: "Success",
-          data: { userId: id },
+          data: { userId: id, resetToken },
         },
       }),
     );
@@ -432,7 +436,7 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
   const context = req.tempBlockContext || "forgot_password";
   // 1) Get user based on POSTed email
   const customer = await user.findOne({
-    where: { email: req.body.email },
+    where: { email: req.body.email, deleted: 0 },
     attributes: {
       exclude: ["updatedAt", "deleted", "deletedAt", "password"],
     },
@@ -450,7 +454,7 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
 exports.resendOtp = catchAsync(async (req, res, next) => {
   // 1) Get user based on POSTed email
   const customer = await user.findOne({
-    where: { email: req.body.email },
+    where: { email: req.body.email, deleted: 0 },
     attributes: {
       exclude: ["updatedAt", "deleted", "deletedAt", "password", "latestOtp"],
     },
@@ -503,7 +507,7 @@ exports.resetPassword = catchAsync(async (req, res, next) => {
   // 1) Get user based on the token
 
   const customer = await user.findOne({
-    where: { id: req.body?.userId },
+    where: { id: req.body?.userId, deleted: 0 },
     include: {
       model: address,
       attributes: { exclude: ["userId", "updatedAt", "deleted", "deletedAt"] },
@@ -511,8 +515,11 @@ exports.resetPassword = catchAsync(async (req, res, next) => {
     attributes: { exclude: ["updatedAt", "deleted", "deletedAt", ""] },
   });
 
-  // 2) If token has not expired, and there is user, set the new password
-  if (!customer) {
+  // 2) Only after a correct forgot-password OTP for this account (one-time grant).
+  if (
+    !customer ||
+    !(await REDIS.consumePasswordReset("user", customer.id, req.body?.resetToken))
+  ) {
     return next(new AppError("Token is invalid or has expired", 400));
   }
   customer.password = req.body.password;
