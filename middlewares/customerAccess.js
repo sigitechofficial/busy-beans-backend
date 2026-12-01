@@ -42,6 +42,26 @@ const ownCustomerParam = (param = "id") =>
     next();
   });
 
+/**
+ * ?userId= (or another query key) names the customer whose records a list returns.
+ * A signed-in customer is always pinned to themselves, whatever the query says. Staff must
+ * name a customer they may act for. The value is replaced with a plain id so query operators
+ * such as ?userId[ne]=0 (see utils/apiFeatures.js) cannot widen the list.
+ */
+const ownCustomerQuery = (key = "userId") =>
+  catchAsync(async (req, res, next) => {
+    const asked = req.query?.[key];
+    if (req.user?.entity === "user") {
+      req.query[key] = String(req.user.id);
+      return next();
+    }
+    if (typeof asked !== "string" || !(await canActForCustomer(req.user, asked))) {
+      return next(notFound("Customer"));
+    }
+    req.query[key] = asked;
+    next();
+  });
+
 /** :id (or another param) is a customer order id. */
 const ownOrderParam = (param = "id") =>
   catchAsync(async (req, res, next) => {
@@ -86,6 +106,7 @@ module.exports = {
   canActForCustomer,
   canActForOrder,
   ownCustomerParam,
+  ownCustomerQuery,
   ownOrderParam,
   ownCustomerInBody,
   ownProfileAddresses,
