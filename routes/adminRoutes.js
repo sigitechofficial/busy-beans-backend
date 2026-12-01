@@ -6,6 +6,7 @@ const productController = require("../controllers/admin/productController");
 const authController = require("../controllers/admin/authController");
 const manageOrderController = require("../controllers/admin/manageOrderController");
 const customerController = require("../controllers/admin/customerController");
+const customerMergeController = require("../controllers/admin/customerMergeController");
 const orderFrequencyController = require("../controllers/admin/orderFrequencyController");
 const supplierController = require("../controllers/admin/supplierController");
 const salesRepController = require("../controllers/admin/salesRepController");
@@ -3760,6 +3761,14 @@ router.get(
 router.get("/view-customer-detail/:id", customerController.customerDetail);
 
 router.delete("/delete-customer/:id", auditRoute("customer", "deleted"), customerController.deleteCustomer);
+
+/**
+ * Customer merge (main admin only): move a duplicate customer's orders, invoices, addresses and the
+ * rest onto the account that is kept. See controllers/admin/customerMergeController.js.
+ */
+router.get("/customer-merge/search", customerMergeController.onlyMainAdmin, customerMergeController.search);
+router.get("/customer-merge/preview", customerMergeController.onlyMainAdmin, customerMergeController.preview);
+router.post("/customer-merge", customerMergeController.onlyMainAdmin, customerMergeController.merge);
 
 router.delete("/customer-discounts/:userId", auditRoute("customer", "updated", (req) => req.params.userId), customerController.dicounts);
 
