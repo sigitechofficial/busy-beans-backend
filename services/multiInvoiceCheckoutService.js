@@ -39,6 +39,7 @@ async function loadOrdersForMultiCheckout(orderIds, authenticatedUserId) {
       deleted: false,
     },
     attributes: [
+      "pulloutIntentId", // admin share already pulled from the partner → not charged again
       "id",
       "userId",
       "salesRepId",
@@ -181,7 +182,8 @@ function computeBatchTotals(orders) {
 
   const lines = orders.map((o) => {
     const lineAmount = parseFloat(o.totalBill || 0);
-    const adminReceivableAmount = parseFloat(o.adminReceivableAmount || 0);
+    // Admin share already pulled from the partner: nothing more for the admin from this payment.
+    const adminReceivableAmount = o.pulloutIntentId ? 0 : parseFloat(o.adminReceivableAmount || 0);
     const localPatnerCommission = parseFloat(o.localPatnerCommission || 0);
     const feeEstimate = StripeMulti.estimateStripeFeeFromDollars(lineAmount);
 

@@ -120,6 +120,7 @@ async function loadOrderForWebhookUpdate(orderId) {
       ],
       "employeeTransferId",
       "invoiceDate",
+      "pulloutIntentId",
       "quickBooksInvoiceId",
       "quickBooksInvoiceIdPartner",
       "quickBooksPaymentId",
@@ -378,7 +379,8 @@ async function onMultiInvoiceCheckoutCompleted(event) {
       adminReceivableStatus: true,
       paymentStatus: "done",
       invoicePaidDate: Date.now(),
-      pulloutDate: Date.now(),
+      // A pulled-out order keeps the date the admin share was pulled from the partner.
+      ...(orderPlaced?.pulloutIntentId ? {} : { pulloutDate: Date.now() }),
       paymentIntentId,
       invoiceId: session.id,
       proportionalStripeFee: line.proportionalStripeFee,

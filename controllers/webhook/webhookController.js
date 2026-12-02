@@ -205,6 +205,7 @@ const invoicePaid = async (event) => {
           ],
           "employeeTransferId",
           "invoiceDate",
+          "pulloutIntentId",
           "quickBooksInvoiceId",
           "quickBooksInvoiceIdPartner",
           "quickBooksPaymentId",
@@ -284,7 +285,8 @@ const invoicePaid = async (event) => {
         adminReceivableStatus: true,
         paymentStatus: "done",
         invoicePaidDate: Date.now(),
-        pulloutDate: Date.now(),
+        // A pulled-out order keeps the date the admin share was pulled from the partner.
+        ...(orderPlaced?.pulloutIntentId ? {} : { pulloutDate: Date.now() }),
         paymentIntentId: invoice.payment_intent,
         ...employeeCommissionData,
       };

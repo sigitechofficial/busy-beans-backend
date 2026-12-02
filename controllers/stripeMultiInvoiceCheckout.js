@@ -152,7 +152,8 @@ async function createMultiInvoiceCheckoutSession({
     0,
   );
   const totalAdminProfitCents = orders.reduce((sum, o) => {
-    const platformFee = convertToCents(o.adminReceivableAmount || 0);
+    // Admin share already pulled from the partner (utils/pulloutState.js): keep only the Stripe fee.
+    const platformFee = o.pulloutIntentId ? 0 : convertToCents(o.adminReceivableAmount || 0);
     const stripeFee = convertToCents(
       estimateStripeFeeFromDollars(o.totalBill || 0),
     );

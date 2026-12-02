@@ -14,6 +14,7 @@ const APIFeatures = require("../../utils/apiFeatures");
 const Stripe = require("../stripe");
 const sendPaymentPulloutEmail = require("../../helper/paymentPulloutEmail");
 const { sendIfAllowed } = require("../../utils/emailSendGate");
+const { expireOpenCheckoutsForOrders } = require("../../utils/pulloutState");
 // [QBO-POLICY-2026] Post-pullout QBO reconcile disabled — pulloutIntentId stays in DB only, not pushed to admin QBO.
 // const {
 //   reconcilePulloutSyncStateForOrders,
@@ -83,6 +84,10 @@ exports.pullPaymentsFromPatnersBankAccounts = catchAsync(
           { where: { id: ele.id } },
         );
       }
+
+      // Pay links created before the pullout would take the admin share again: expire them so the
+      // next one is built with the post-pullout split (utils/pulloutState.js).
+      await expireOpenCheckoutsForOrders(orderIds, Stripe);
 
       // [QBO-POLICY-2026] Disabled: no longer push pulloutIntentId to admin QBO after manual pullout.
       // try {
@@ -188,6 +193,9 @@ const pullPaymentsFromPartnersBank = async ({ amount, orderList, patner }) => {
           { where: { id: ele.id } },
         );
       }
+
+      // Pay links created before the pullout would take the admin share again: expire them.
+      await expireOpenCheckoutsForOrders(orderIds, Stripe);
 
       // [QBO-POLICY-2026] Disabled: no longer push pulloutIntentId to admin QBO after auto pullout.
       // try {
