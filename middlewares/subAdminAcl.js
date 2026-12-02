@@ -15,7 +15,11 @@ const SKIP_PATHS = [
 ];
 
 /** Authenticated self-service; does not use sub-admins_* management keys. */
-const SELF_PROFILE_PATHS = [/^\/api\/v1\/admin\/sub-admin\/me\/?$/i];
+const SELF_PROFILE_PATHS = [
+  /^\/api\/v1\/admin\/sub-admin\/me\/?$/i,
+  // Global search checks the sub-admin's permission keys per result group itself.
+  /^\/api\/v1\/admin\/global-search\/?$/i,
+];
 
 const READ_LIKE_POST = [
   /fetch-/i,
