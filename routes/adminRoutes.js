@@ -6,6 +6,7 @@ const productController = require("../controllers/admin/productController");
 const authController = require("../controllers/admin/authController");
 const manageOrderController = require("../controllers/admin/manageOrderController");
 const customerController = require("../controllers/admin/customerController");
+const globalSearchController = require("../controllers/admin/globalSearchController");
 const orderFrequencyController = require("../controllers/admin/orderFrequencyController");
 const supplierController = require("../controllers/admin/supplierController");
 const salesRepController = require("../controllers/admin/salesRepController");
@@ -3756,6 +3757,12 @@ router.get(
   "/order-navigation-counts/supplier/:id",
   manageOrderController.orderNavigationCountsSupplier,
 );
+
+/**
+ * Global search across customers, orders, partner orders, partners, suppliers, leads and products,
+ * limited to what the signed-in account may see. See controllers/admin/globalSearchController.js.
+ */
+router.get("/global-search", globalSearchController.search);
 
 router.get("/view-customer-detail/:id", customerController.customerDetail);
 
