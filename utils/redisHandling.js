@@ -105,7 +105,37 @@ async function resetLoginFailedAttempts(entity, id) {
   await withLoginRedisTimeout(redisClient.del(key), undefined);
 }
 
+// Password reset grant: issued only after a correct forgot-password OTP, used once by
+// /reset-password. Without it, reset-password would accept any account id.
+const PASSWORD_RESET_GRANT_SEC = 15 * 60;
+
+function passwordResetKey(entity, id) {
+  return `pwreset:${entity}:${id}`;
+}
+
+async function grantPasswordReset(entity, id) {
+  const token = require("crypto").randomBytes(24).toString("hex");
+  await withLoginRedisTimeout(
+    redisClient.set(passwordResetKey(entity, id), token, { EX: PASSWORD_RESET_GRANT_SEC }),
+    undefined,
+  );
+  return token;
+}
+
+/** True once per grant. When the client sends the reset token it must match. Fails closed. */
+async function consumePasswordReset(entity, id, providedToken) {
+  if (!entity || !id) return false;
+  const key = passwordResetKey(entity, id);
+  const stored = await withLoginRedisTimeout(redisClient.get(key), null);
+  if (!stored) return false;
+  if (providedToken && String(providedToken) !== stored) return false;
+  await withLoginRedisTimeout(redisClient.del(key), undefined);
+  return true;
+}
+
 module.exports = {
+  grantPasswordReset,
+  consumePasswordReset,
   storeAccessToken,
   getUserIdFromToken,
   revokeSingleToken,

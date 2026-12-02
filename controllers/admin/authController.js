@@ -385,11 +385,15 @@ const otpVerification = (Model, entity) =>
       );
     }
 
+    const resetToken =
+      context === "forgot_password"
+        ? await REDIS.grantPasswordReset(resolvedEntity, data.id)
+        : undefined;
     return res.status(200).json(
       response({
         data: {
           message: "Success",
-          data: { id },
+          data: { id, resetToken },
         },
       }),
     );
@@ -421,8 +425,11 @@ const resetPassword = (Model, entity) =>
         }
       }
     }
-    // 2) If token has not expired, and there is user, set the new password
-    if (!data) {
+    // 2) Only after a correct forgot-password OTP for this account (one-time grant).
+    if (
+      !data ||
+      !(await REDIS.consumePasswordReset(resolvedEntity, data.id, req.body?.resetToken))
+    ) {
       return next(new AppError("Token is invalid or has expired", 400));
     }
 

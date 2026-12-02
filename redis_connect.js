@@ -15,16 +15,19 @@ function sanitize(value, fallback) {
 const runningLocal = /local\.js$/i.test(process.argv[1] || "");
 const envPort = Number(sanitize(process.env.REDIS_PORT, "6379")) || 6379;
 const envHost = sanitize(process.env.REDIS_HOST, "localhost");
-const port = runningLocal ? envPort : 6379;
-const host = runningLocal ? envHost : "localhost";
+// Containers (AWS ECS) opt in explicitly with REDIS_USE_ENV=true to reach a managed Redis.
+// The VPS never sets it, so testbb.js / bb.js there keep localhost:6379.
+const useEnv = runningLocal || process.env.REDIS_USE_ENV === "true";
+const port = useEnv ? envPort : 6379;
+const host = useEnv ? envHost : "localhost";
 
-if (!runningLocal && (envPort !== 6379 || envHost !== "localhost")) {
+if (!useEnv && (envPort !== 6379 || envHost !== "localhost")) {
   console.warn(
     `[redis] Ignoring .env REDIS_HOST=${envHost} REDIS_PORT=${envPort} on server entry; using ${host}:${port}. Laptop Redis ports (e.g. 6397) must never be used by testbb.js or bb.js.`,
   );
 }
 
-console.log(`[redis] connecting to ${host}:${port}${runningLocal ? " (local env)" : " (server default)"}`);
+console.log(`[redis] connecting to ${host}:${port}${useEnv ? " (env)" : " (server default)"}`);
 
 const client = redis.createClient({
   socket: {

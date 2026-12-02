@@ -86,6 +86,7 @@ const HQ_ONLY_PATHS = [
 
 /** Supplier panel (everything else is refused for suppliers). */
 const SUPPLIER_ALLOWED = [
+  { method: "GET", path: /^\/global-search\/?$/ }, // scoped to the supplier's own orders in the controller
   { method: "GET", path: /^\/orders\/?$/ },
   { method: "GET", path: /^\/partner-order\/orders-list\/?$/ },
   { method: "GET", path: /^\/order-details\/[^/]+$/ },

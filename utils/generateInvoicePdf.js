@@ -28,7 +28,14 @@ const generateInvoicePdf = async (data, invoiceId, issueDate) => {
   const payLink = await invoicePayUrl(data);
   const html = await ejs.renderFile(templatePath, { order: data, admin: adm, payLink });
 
-  const browser = await puppeteer.launch({ headless: "new" });
+  // Docker/ECS has no Chromium sandbox; the image sets PUPPETEER_NO_SANDBOX=true. The VPS does not.
+  const browser = await puppeteer.launch({
+    headless: "new",
+    args:
+      process.env.PUPPETEER_NO_SANDBOX === "true"
+        ? ["--no-sandbox", "--disable-dev-shm-usage"]
+        : [],
+  });
   const page = await browser.newPage();
   await page.setContent(html, { waitUntil: "networkidle0" });
 
