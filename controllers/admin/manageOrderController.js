@@ -51,6 +51,7 @@ const APIFeatures = require("../../utils/apiFeatures");
 const catchAsync = require("../../utils/catchAsync");
 const AppError = require("../../utils/appError");
 const Stripe = require("../stripe");
+const { isPulledOut } = require("../../utils/pulloutState");
 const factory = require("../handlerFactory");
 const { response } = require("../../utils/response");
 const {
@@ -2282,6 +2283,7 @@ exports.updateOrder = catchAsync(async (req, res, next) => {
 
   if (orderInput.paymentCardId) {
     const payment = await Stripe.createPaymentIntent({
+      adminShareAlreadyCollected: await isPulledOut(placedOrder.id),
       adminReceivableAmount: orderUpdate.totalBill,
       hasLocalPatner: placedOrder.salesRepId,
       localPartnerAccountId: placedOrder.connectAccountId,

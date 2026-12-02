@@ -10,6 +10,7 @@ const stripe = new Stripe(STRIPE_SECRET_KEY, {
 const { billingAddress, user } = require("../models");
 
 const AppError = require("../utils/appError");
+const { isPulledOut } = require("../utils/pulloutState");
 
 /**
  * Get or create Stripe customer on connected account for direct-partner.
@@ -235,6 +236,9 @@ async function createPaymentIntent({
   connectedCustomerForPartner = null,
   partnerType = null,
   metadata = null,
+  // The admin share of this order was already pulled from the partner's bank (utils/pulloutState.js):
+  // keep only the Stripe fee and send the rest to the partner.
+  adminShareAlreadyCollected = false,
 }) {
   try {
     console.log(
@@ -344,8 +348,9 @@ async function createPaymentIntent({
       adminReceivableAmount = adminReceivableAmount - localPatnerCommission;
       adminAmount = adminReceivableAmount;
 
-      const adminProfitCents =
-        convertToCents(adminAmount) + convertToCents(stripeFee);
+      const adminProfitCents = adminShareAlreadyCollected
+        ? convertToCents(stripeFee)
+        : convertToCents(adminAmount) + convertToCents(stripeFee);
       input.application_fee_amount = adminProfitCents;
       localPartnerAmount = localPatnerCommission;
       input.amount = convertToCents(totalBill);
@@ -381,7 +386,8 @@ async function createPaymentIntent({
           adminReceivableStatus: true,
           paymentStatus: "done",
           invoicePaidDate: new Date(),
-          pulloutDate: Date.now(),
+          // A pulled-out order keeps the date of the pullout.
+          ...(adminShareAlreadyCollected ? {} : { pulloutDate: Date.now() }),
           paymentMethod: "card",
           paymentMethodId: paymentMethodId,
           paymentIntentId: paymentIntent?.id,
@@ -939,11 +945,13 @@ async function createInvoiceWithItems({ order, currency = "usd" }) {
     }
 
     // ====== BRANCH 2: EXISTING DROPSHIP / OTHER PARTNERS (destination charge with application fee) ======
-    // Your original logic stays here
-    const platformFeeInCents = convertToCents(
-      order.adminReceivableAmount || 0,
-      currency,
-    );
+    // Admin share already pulled from the partner: only the Stripe fee stays with the admin.
+    const adminSharePulled =
+      order.orderOf !== "local-partner" && order.id ? await isPulledOut(order.id) : false;
+    if (adminSharePulled) base.payment_intent_data.metadata.adminSharePulled = "yes";
+    const platformFeeInCents = adminSharePulled
+      ? 0
+      : convertToCents(order.adminReceivableAmount || 0, currency);
     const stripeFee = estimateStripeFeeFromDollars(order.totalBill || 0);
     const stripeFeeInCents = convertToCents(stripeFee, currency);
     const adminProfitCents = platformFeeInCents + stripeFeeInCents;
@@ -1079,7 +1087,11 @@ async function paymentIntentForWebsitePayments({ order, currency = "usd" }) {
     }
 
     // ====== BRANCH 2: EXISTING DROPSHIP / OTHER PARTNERS OR ADMIN-ONLY ORDERS ======
-    const platformFeeInCents = convertToCents(order.adminReceivableAmount || 0);
+    // Admin share already pulled from the partner: only the Stripe fee stays with the admin.
+    const adminSharePulled =
+      order.orderOf !== "local-partner" && order.id ? await isPulledOut(order.id) : false;
+    if (adminSharePulled) base.metadata.adminSharePulled = "yes";
+    const platformFeeInCents = adminSharePulled ? 0 : convertToCents(order.adminReceivableAmount || 0);
     const stripeFee = estimateStripeFeeFromDollars(order.totalBill || 0);
     const stripeFeeInCents = convertToCents(stripeFee);
     const adminProfitCents = platformFeeInCents + stripeFeeInCents;
