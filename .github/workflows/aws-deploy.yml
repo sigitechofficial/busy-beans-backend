@@ -1,0 +1,143 @@
+# Deploy the backend to AWS ECS.
+#   testing → stage      (backendstage.busybeancoffee.com), automatic
+#   main    → production (backend.busybeancoffee.com), waits for approval in the "production" environment
+#
+# AWS access is through OIDC (role BusyBeansGitHubDeploy); no AWS keys are stored in GitHub. The role
+# trusts only this repo's "stage" and "production" environments, which are limited to the testing and
+# main branches. The new task definition copies the running one and changes only the image, so the
+# secrets (AWS Secrets Manager), environment and volumes stay exactly as they are. ECS rolls back on its
+# own (deployment circuit breaker) if the new version does not start.
+name: Deploy to AWS (ECS)
+
+on:
+  push:
+    branches: [testing, main]
+  workflow_dispatch:
+
+concurrency:
+  group: aws-deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ROLE: arn:aws:iam::000832363767:role/BusyBeansGitHubDeploy
+  CLUSTER: busybeancoffee
+
+jobs:
+  deploy:
+    name: Deploy ${{ github.ref_name == 'main' && 'production' || 'stage' }}
+    if: github.ref_name == 'main' || github.ref_name == 'testing'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.ref_name == 'main' && 'production' || 'stage' }}
+      url: ${{ github.ref_name == 'main' && 'https://backend.busybeancoffee.com/' || 'https://backendstage.busybeancoffee.com/' }}
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Target
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then
+            echo "SERVICE=busybeans-backend" >> "$GITHUB_ENV"
+            echo "ECR_REPO=busybeans" >> "$GITHUB_ENV"
+            echo "HEALTH_URL=https://backend.busybeancoffee.com/" >> "$GITHUB_ENV"
+          else
+            echo "SERVICE=busybeans-stage" >> "$GITHUB_ENV"
+            echo "ECR_REPO=busybeans-stage" >> "$GITHUB_ENV"
+            echo "HEALTH_URL=https://backendstage.busybeancoffee.com/" >> "$GITHUB_ENV"
+          fi
+          echo "IMAGE_TAG=${GITHUB_REF_NAME}-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Syntax check (node --check)
+        run: |
+          set -euo pipefail
+          find . -name '*.js' -not -path './node_modules/*' -not -path './public/*' -print0 \
+            | xargs -0 -n 50 node --check
+          echo "All JavaScript files parse."
+
+      - name: AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        run: |
+          set -euo pipefail
+          IMAGE="${{ steps.ecr.outputs.registry }}/${ECR_REPO}:${IMAGE_TAG}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Register task definition (same settings, new image)
+        run: |
+          set -euo pipefail
+          CURRENT=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].taskDefinition' --output text)
+          echo "Running now: $CURRENT"
+          echo "PREVIOUS_TASK_DEF=$CURRENT" >> "$GITHUB_ENV"
+          aws ecs describe-task-definition --task-definition "$CURRENT" --query taskDefinition > current.json
+          REPO_PREFIX="${{ steps.ecr.outputs.registry }}/${ECR_REPO}:"
+          jq --arg img "$IMAGE" --arg prefix "$REPO_PREFIX" '
+            .containerDefinitions |= map(if (.image | startswith($prefix)) then .image = $img else . end)
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy, .deregisteredAt)
+            | with_entries(select(.value != null))' current.json > new.json
+          CHANGED=$(jq --arg img "$IMAGE" '[.containerDefinitions[] | select(.image == $img)] | length' new.json)
+          if [ "$CHANGED" != "1" ]; then
+            echo "Expected exactly one container from ${ECR_REPO}, found $CHANGED. Not deploying."
+            exit 1
+          fi
+          NEW=$(aws ecs register-task-definition --cli-input-json file://new.json \
+            --query 'taskDefinition.taskDefinitionArn' --output text)
+          echo "Registered: $NEW"
+          echo "NEW_TASK_DEF=$NEW" >> "$GITHUB_ENV"
+
+      - name: Deploy and wait
+        run: |
+          set -euo pipefail
+          aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" \
+            --task-definition "$NEW_TASK_DEF" --query 'service.taskDefinition' --output text
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+          RUNNING=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].taskDefinition' --output text)
+          STATE=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].deployments[0].rolloutState' --output text)
+          echo "Service runs $RUNNING (rollout: $STATE)"
+          if [ "$RUNNING" != "$NEW_TASK_DEF" ]; then
+            echo "::error::ECS rolled back to $RUNNING. The new version did not start; check the service events and /ecs logs."
+            exit 1
+          fi
+
+      - name: Smoke check
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 10); do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$HEALTH_URL" || true)
+            echo "Try $i: $HEALTH_URL → $CODE"
+            [ "$CODE" = "200" ] && exit 0
+            sleep 10
+          done
+          echo "::error::$HEALTH_URL did not answer 200. Previous task definition: $PREVIOUS_TASK_DEF"
+          exit 1
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ${SERVICE}"
+            echo "- Image: \`${IMAGE:-not built}\`"
+            echo "- Task definition: \`${NEW_TASK_DEF:-not registered}\`"
+            echo "- Previous: \`${PREVIOUS_TASK_DEF:-unknown}\` (roll back with: aws ecs update-service --cluster ${CLUSTER} --service ${SERVICE} --task-definition <previous>)"
+          } >> "$GITHUB_STEP_SUMMARY"
