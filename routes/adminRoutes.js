@@ -58,7 +58,7 @@ const { jobKeyOrStaff } = require("../middlewares/requireJobKey");
 // Customers (`user` tokens) must never read admin prices or edit the catalog.
 const staffOnly = auth.restrictTo(...STAFF_ENTITIES);
 const catalogAdminOnly = auth.restrictTo(...ADMIN_STAFF_ENTITIES);
-const { loginRateLimiter } = require("../middlewares/loginRateLimit");
+const { loginRateLimiter, otpVerifyRateLimiter } = require("../middlewares/loginRateLimit");
 const {
   setTemporaryBlockContext,
 } = require("../middlewares/temporaryBlockFlow");
@@ -618,7 +618,7 @@ router.post("/resend-otp/supplier", authController.supplierResendOtp);
  *       200:
  *         description: OTP verified
  */
-router.post("/otp-verification", authController.adminOtpVerification);
+router.post("/otp-verification", otpVerifyRateLimiter, authController.adminOtpVerification);
 
 /**
  * @swagger
@@ -647,6 +647,7 @@ router.post("/otp-verification", authController.adminOtpVerification);
  */
 router.post(
   "/otp-verification/sales-rep",
+  otpVerifyRateLimiter,
   authController.salesRepOtpVerification,
 );
 
@@ -677,6 +678,7 @@ router.post(
  */
 router.post(
   "/otp-verification/supplier",
+  otpVerifyRateLimiter,
   authController.supplierOtpVerification,
 );
 

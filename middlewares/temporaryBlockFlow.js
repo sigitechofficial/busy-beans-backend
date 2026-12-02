@@ -76,6 +76,46 @@ async function setTemporaryBlockAndSendOtp({ record, context, entity, res }) {
   });
 }
 
+/**
+ * Two-factor login for HQ staff (admin, sub-admin, admin employee): after a correct password, email a
+ * code instead of a session. Context "login_2fa" keeps it apart from the "login" temporary block
+ * (5 wrong passwords), which also ends every other session; a normal 2FA login must not.
+ * Same response status as the block, so the admin panel's existing OTP screen handles it.
+ */
+const LOGIN_2FA_CONTEXT = "login_2fa";
+
+async function sendLoginTwoFactorOtp({ record, entity, res }) {
+  const otp = otpGenerator.generate(4, {
+    lowerCaseAlphabets: false,
+    upperCaseAlphabets: false,
+    specialChars: false,
+  });
+
+  record.verificationRequired = true;
+  record.verificationContext = LOGIN_2FA_CONTEXT;
+  record.verificationOtp = Number(otp);
+  record.verificationOtpExpiresAt = new Date(Date.now() + OTP_EXPIRES_IN_MS);
+  await record.save();
+
+  Event.otpToUsersEvent({
+    email: record?.email,
+    otp,
+    name: record?.name || record?.srName || record?.supplierName || "",
+  });
+
+  return res.status(200).json({
+    status: TEMP_BLOCK_STATUS,
+    message: "We sent a verification code to your email. Enter it to finish signing in.",
+    data: {
+      id: record?.id,
+      email: record?.email,
+      entity,
+      context: LOGIN_2FA_CONTEXT,
+      twoFactor: true,
+    },
+  });
+}
+
 async function setForgotPasswordOtpAndReturnSuccess({ record, entity, res }) {
   const context = "forgot_password";
   const otp = otpGenerator.generate(4, {
@@ -154,6 +194,8 @@ async function clearTemporaryBlock(record) {
 
 module.exports = {
   TEMP_BLOCK_STATUS,
+  LOGIN_2FA_CONTEXT,
+  sendLoginTwoFactorOtp,
   setTemporaryBlockContext,
   setTemporaryBlockAndSendOtp,
   setForgotPasswordOtpAndReturnSuccess,
