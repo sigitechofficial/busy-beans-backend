@@ -1,13 +1,15 @@
 /**
  * Admin-controlled security switches, kept in Redis (no schema change).
  *
- * partnerTwoFactor: local partners and their employees must enter an emailed code at sign-in on a
- * new device (same flow as HQ staff). Default ON: if the key is missing (fresh Redis) or Redis cannot
- * be read, it counts as on — the safe side.
+ * staffTwoFactor: admins, sub-admins and admin employees must enter an emailed code at sign-in on
+ * a new device.
+ * partnerTwoFactor: the same for local partners and their employees.
+ * Both default ON: if a key is missing (fresh Redis) or Redis cannot be read, it counts as on — the
+ * safe side.
  */
 const redisClient = require("../redis_connect");
 
-const KEYS = { partnerTwoFactor: "security:partner_2fa" };
+const KEYS = { staffTwoFactor: "security:staff_2fa", partnerTwoFactor: "security:partner_2fa" };
 
 async function read(key) {
   try {
@@ -22,13 +24,16 @@ async function read(key) {
 }
 
 async function getSecuritySettings() {
-  const partner = await read(KEYS.partnerTwoFactor);
-  return { partnerTwoFactor: partner !== "off" };
+  const [staff, partner] = await Promise.all([read(KEYS.staffTwoFactor), read(KEYS.partnerTwoFactor)]);
+  return { staffTwoFactor: staff !== "off", partnerTwoFactor: partner !== "off" };
 }
 
-async function setPartnerTwoFactor(on) {
-  await redisClient.set(KEYS.partnerTwoFactor, on ? "on" : "off");
+/** @param {{ staffTwoFactor?: boolean, partnerTwoFactor?: boolean }} changes */
+async function updateSecuritySettings(changes) {
+  for (const [name, key] of Object.entries(KEYS)) {
+    if (typeof changes[name] === "boolean") await redisClient.set(key, changes[name] ? "on" : "off");
+  }
   return getSecuritySettings();
 }
 
-module.exports = { getSecuritySettings, setPartnerTwoFactor };
+module.exports = { getSecuritySettings, updateSecuritySettings };

@@ -37,9 +37,9 @@ const {
 } = require("../../middlewares/temporaryBlockFlow");
 
 /**
- * Two-factor login (emailed code): always for HQ staff; for local partners and their employees while
- * the admin's "partner two-step verification" setting is on (utils/securitySettings.js, default on).
- * Suppliers keep password-only login. STAFF_2FA=off turns all of it off (e.g. email delivery down).
+ * Two-factor login (emailed code) for HQ staff and for local partners and their employees, each while
+ * the main admin's matching switch is on (utils/securitySettings.js, both default on). Suppliers keep
+ * password-only login. STAFF_2FA=off turns all of it off from the server (e.g. email delivery down).
  */
 const TWO_FACTOR_ENTITIES = ["admin", "subAdmin", "adminEmployee"];
 const PARTNER_TWO_FACTOR_ENTITIES = ["localPartner", "partnerEmployee"];
@@ -48,7 +48,7 @@ const { getSecuritySettings } = require("../../utils/securitySettings");
 
 async function needsTwoFactor(entity) {
   if (!staffTwoFactorOn()) return false;
-  if (TWO_FACTOR_ENTITIES.includes(entity)) return true;
+  if (TWO_FACTOR_ENTITIES.includes(entity)) return (await getSecuritySettings()).staffTwoFactor;
   if (PARTNER_TWO_FACTOR_ENTITIES.includes(entity)) return (await getSecuritySettings()).partnerTwoFactor;
   return false;
 }
