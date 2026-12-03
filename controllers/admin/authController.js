@@ -37,11 +37,21 @@ const {
 } = require("../../middlewares/temporaryBlockFlow");
 
 /**
- * Two-factor login (emailed code) for HQ staff. Partners, partner employees and suppliers keep
- * password-only login. STAFF_2FA=off turns it off (e.g. while email delivery is down).
+ * Two-factor login (emailed code): always for HQ staff; for local partners and their employees while
+ * the admin's "partner two-step verification" setting is on (utils/securitySettings.js, default on).
+ * Suppliers keep password-only login. STAFF_2FA=off turns all of it off (e.g. email delivery down).
  */
 const TWO_FACTOR_ENTITIES = ["admin", "subAdmin", "adminEmployee"];
+const PARTNER_TWO_FACTOR_ENTITIES = ["localPartner", "partnerEmployee"];
 const staffTwoFactorOn = () => String(process.env.STAFF_2FA || "on").toLowerCase() !== "off";
+const { getSecuritySettings } = require("../../utils/securitySettings");
+
+async function needsTwoFactor(entity) {
+  if (!staffTwoFactorOn()) return false;
+  if (TWO_FACTOR_ENTITIES.includes(entity)) return true;
+  if (PARTNER_TWO_FACTOR_ENTITIES.includes(entity)) return (await getSecuritySettings()).partnerTwoFactor;
+  return false;
+}
 
 const MODEL = {
   user: user,
@@ -217,11 +227,10 @@ const login = (Model) => {
 
     await REDIS.resetLoginFailedAttempts(entity, data.id);
 
-    // HQ staff: a correct password is not enough, an emailed code is required too — unless this
-    // browser was trusted after an earlier code (30 days).
+    // HQ staff (and local partners while the admin setting is on): a correct password is not enough,
+    // an emailed code is required too — unless this browser was trusted after an earlier code (30 days).
     if (
-      staffTwoFactorOn() &&
-      TWO_FACTOR_ENTITIES.includes(entity) &&
+      (await needsTwoFactor(entity)) &&
       !(await REDIS.isTrustedDevice(entity, data.id, req.body?.trustedDeviceToken))
     ) {
       return sendLoginTwoFactorOtp({ record: data, entity, res });
