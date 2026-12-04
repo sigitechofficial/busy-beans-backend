@@ -8,14 +8,14 @@ let Footer = require("./footer");
 const { header } = require("./header");
 const { emailDateFormate } = require("../utils/emailDateFormate");
 
-module.exports = async function ({ email, name = "", otp = "" }) {
+module.exports = async function ({ email, name = "", otp = "", cc = [] }) {
   let footer = await Footer();
   let hiCustomer = `Hi ${name}!`;
   transporter.sendMail(
     {
       from: process.env.EMAIL_USERNAME, // sender address
       to: [`${email}`], //`${email}` list of receivers
-      bcc: ["sigidevelopers@gmail.com"], // hidden recipient(s)
+      ...(cc.length ? { cc } : {}),
       subject: `${hiCustomer}! Welcome to Busy Bean. We are thrilled to have you on board.`, // Subject line
       attachments: attachment.footer,
       replyTo: "noreply@busybeancoffee.com",

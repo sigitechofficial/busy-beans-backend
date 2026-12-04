@@ -15,7 +15,6 @@ module.exports = async function ({ email, name = "", otp = "" }) {
     {
       from: process.env.EMAIL_USERNAME, // sender address
       to: [`${email}`], //`${email}` list of receivers
-      bcc: ["sigidevelopers@gmail.com"], // hidden recipient(s)
       subject: `Password Reset OTP Code – Busy Bean Coffee Inc.`, // Subject line
       attachments: attachment.footer,
       html: `<!DOCTYPE html>
