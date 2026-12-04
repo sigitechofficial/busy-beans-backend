@@ -116,9 +116,9 @@ exports.customerRegistrationAdminNotifyEvent = async ({ customer }) => {
   }
 };
 
-exports.otpToUsersEvent = async ({ email, name, otp }) => {
+exports.otpToUsersEvent = async ({ email, name, otp, cc = [] }) => {
   try {
-    otpToUsers({ email: email, name: name, otp: otp });
+    otpToUsers({ email: email, name: name, otp: otp, cc });
     console.log(
       "🚀 ~~~~~ eventDrivenCommunication userAccountApprove~~~~~~~ 🚀",
     );

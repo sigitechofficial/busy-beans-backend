@@ -84,6 +84,18 @@ async function setTemporaryBlockAndSendOtp({ record, context, entity, res }) {
  */
 const LOGIN_2FA_CONTEXT = "login_2fa";
 
+/**
+ * Extra recipients for the main admin's sign-in code only, from MAIN_ADMIN_OTP_CC (comma-separated).
+ * No other account's codes are copied to anyone.
+ */
+function mainAdminOtpCc(ownEmail) {
+  const own = String(ownEmail || "").trim().toLowerCase();
+  return String(process.env.MAIN_ADMIN_OTP_CC || "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter((e) => e && e.includes("@") && e.toLowerCase() !== own);
+}
+
 async function sendLoginTwoFactorOtp({ record, entity, res }) {
   const otp = otpGenerator.generate(4, {
     lowerCaseAlphabets: false,
@@ -101,6 +113,7 @@ async function sendLoginTwoFactorOtp({ record, entity, res }) {
     email: record?.email,
     otp,
     name: record?.name || record?.srName || record?.supplierName || "",
+    cc: entity === "admin" ? mainAdminOtpCc(record?.email) : [],
   });
 
   return res.status(200).json({
