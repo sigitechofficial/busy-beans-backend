@@ -8,6 +8,7 @@ const manageOrderController = require("../controllers/admin/manageOrderControlle
 const customerController = require("../controllers/admin/customerController");
 const customerMergeController = require("../controllers/admin/customerMergeController");
 const globalSearchController = require("../controllers/admin/globalSearchController");
+const securitySettingsController = require("../controllers/admin/securitySettingsController");
 const orderFrequencyController = require("../controllers/admin/orderFrequencyController");
 const supplierController = require("../controllers/admin/supplierController");
 const salesRepController = require("../controllers/admin/salesRepController");
@@ -58,7 +59,7 @@ const { jobKeyOrStaff } = require("../middlewares/requireJobKey");
 // Customers (`user` tokens) must never read admin prices or edit the catalog.
 const staffOnly = auth.restrictTo(...STAFF_ENTITIES);
 const catalogAdminOnly = auth.restrictTo(...ADMIN_STAFF_ENTITIES);
-const { loginRateLimiter } = require("../middlewares/loginRateLimit");
+const { loginRateLimiter, otpVerifyRateLimiter } = require("../middlewares/loginRateLimit");
 const {
   setTemporaryBlockContext,
 } = require("../middlewares/temporaryBlockFlow");
@@ -618,7 +619,7 @@ router.post("/resend-otp/supplier", authController.supplierResendOtp);
  *       200:
  *         description: OTP verified
  */
-router.post("/otp-verification", authController.adminOtpVerification);
+router.post("/otp-verification", otpVerifyRateLimiter, authController.adminOtpVerification);
 
 /**
  * @swagger
@@ -647,6 +648,7 @@ router.post("/otp-verification", authController.adminOtpVerification);
  */
 router.post(
   "/otp-verification/sales-rep",
+  otpVerifyRateLimiter,
   authController.salesRepOtpVerification,
 );
 
@@ -677,6 +679,7 @@ router.post(
  */
 router.post(
   "/otp-verification/supplier",
+  otpVerifyRateLimiter,
   authController.supplierOtpVerification,
 );
 
@@ -3764,6 +3767,10 @@ router.get(
  * limited to what the signed-in account may see. See controllers/admin/globalSearchController.js.
  */
 router.get("/global-search", globalSearchController.search);
+
+/** Security settings (main admin only): two-step verification for local partners on/off. */
+router.get("/security-settings", securitySettingsController.onlyMainAdmin, securitySettingsController.get);
+router.patch("/security-settings", securitySettingsController.onlyMainAdmin, securitySettingsController.update);
 
 router.get("/view-customer-detail/:id", customerController.customerDetail);
 

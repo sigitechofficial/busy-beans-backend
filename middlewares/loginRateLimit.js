@@ -23,7 +23,11 @@ const forgotPasswordRateLimiter = buildLimiter(
   "forgot-password",
 );
 
+// Emailed codes (login two-factor, unlock, password reset) are 4 digits: limit guesses per IP.
+const otpVerifyRateLimiter = buildLimiter(authWindowMs, 15, "verification code");
+
 module.exports = {
+  otpVerifyRateLimiter,
   signupRateLimiter,
   loginRateLimiter,
   forgotPasswordRateLimiter,

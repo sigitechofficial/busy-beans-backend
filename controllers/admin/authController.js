@@ -32,7 +32,26 @@ const {
   normalizeVerificationContext,
   isValidTemporaryBlockOtp,
   clearTemporaryBlock,
+  sendLoginTwoFactorOtp,
+  LOGIN_2FA_CONTEXT,
 } = require("../../middlewares/temporaryBlockFlow");
+
+/**
+ * Two-factor login (emailed code) for HQ staff and for local partners and their employees, each while
+ * the main admin's matching switch is on (utils/securitySettings.js, both default on). Suppliers keep
+ * password-only login. STAFF_2FA=off turns all of it off from the server (e.g. email delivery down).
+ */
+const TWO_FACTOR_ENTITIES = ["admin", "subAdmin", "adminEmployee"];
+const PARTNER_TWO_FACTOR_ENTITIES = ["localPartner", "partnerEmployee"];
+const staffTwoFactorOn = () => String(process.env.STAFF_2FA || "on").toLowerCase() !== "off";
+const { getSecuritySettings } = require("../../utils/securitySettings");
+
+async function needsTwoFactor(entity) {
+  if (!staffTwoFactorOn()) return false;
+  if (TWO_FACTOR_ENTITIES.includes(entity)) return (await getSecuritySettings()).staffTwoFactor;
+  if (PARTNER_TWO_FACTOR_ENTITIES.includes(entity)) return (await getSecuritySettings()).partnerTwoFactor;
+  return false;
+}
 
 const MODEL = {
   user: user,
@@ -72,7 +91,7 @@ const signToken = (data) =>
     },
   );
 
-const createSendToken = (input, statusCode, req, res, tokenId, entity) => {
+const createSendToken = (input, statusCode, req, res, tokenId, entity, extra = {}) => {
   const token = signToken({
     id: input.id,
     name: input.name,
@@ -105,6 +124,7 @@ const createSendToken = (input, statusCode, req, res, tokenId, entity) => {
     data: {
       token,
       user,
+      ...extra,
     },
   });
 };
@@ -207,6 +227,15 @@ const login = (Model) => {
 
     await REDIS.resetLoginFailedAttempts(entity, data.id);
 
+    // HQ staff (and local partners while the admin setting is on): a correct password is not enough,
+    // an emailed code is required too — unless this browser was trusted after an earlier code (30 days).
+    if (
+      (await needsTwoFactor(entity)) &&
+      !(await REDIS.isTrustedDevice(entity, data.id, req.body?.trustedDeviceToken))
+    ) {
+      return sendLoginTwoFactorOtp({ record: data, entity, res });
+    }
+
     if (req.body?.tokenId) {
       assignDeviceTokenFields(entity, data?.id, req.body?.tokenId);
     }
@@ -301,6 +330,10 @@ const resendOtp = (Model, entity) =>
       });
     }
 
+    if (requestedContext === LOGIN_2FA_CONTEXT) {
+      return sendLoginTwoFactorOtp({ record: data, entity: resolvedEntity, res });
+    }
+
     if (requestedContext === "login") {
       return setTemporaryBlockAndSendOtp({
         record: data,
@@ -357,10 +390,36 @@ const otpVerification = (Model, entity) =>
       on || data?.verificationContext,
     );
     if (!isValidTemporaryBlockOtp({ record: data, otp, context })) {
+      // Two-factor codes are 4 digits: after 5 wrong tries the code is dropped and the password is
+      // needed again, so the code cannot be guessed.
+      if (context === LOGIN_2FA_CONTEXT) {
+        const wrong = await REDIS.incrementLoginFailedAttempts(`${resolvedEntity}_2fa`, data.id);
+        if (wrong >= REDIS.LOGIN_FAILED_MAX_ATTEMPTS) {
+          await clearTemporaryBlock(data);
+          await REDIS.resetLoginFailedAttempts(`${resolvedEntity}_2fa`, data.id);
+          return next(new AppError("Too many wrong codes. Please sign in again.", 200));
+        }
+      }
       return next(new AppError("Invalid OTP", 200));
     }
 
     await clearTemporaryBlock(data);
+
+    // Two-factor login: the password was checked before the code was sent. Other sessions stay.
+    if (context === LOGIN_2FA_CONTEXT) {
+      await REDIS.resetLoginFailedAttempts(resolvedEntity, data.id);
+      await REDIS.resetLoginFailedAttempts(`${resolvedEntity}_2fa`, data.id);
+      if (req.body?.tokenId) {
+        assignDeviceTokenFields(resolvedEntity, data?.id, req.body?.tokenId);
+      }
+      const trustedDeviceToken =
+        req.body?.rememberDevice === true || req.body?.rememberDevice === "true"
+          ? await REDIS.rememberTrustedDevice(resolvedEntity, data.id)
+          : undefined;
+      return createSendToken(data, 200, req, res, req.body?.tokenId, resolvedEntity, {
+        ...(trustedDeviceToken ? { trustedDeviceToken, trustedDeviceDays: 30 } : {}),
+      });
+    }
 
     if (context === "login") {
       await REDIS.resetLoginFailedAttempts(resolvedEntity, data.id);

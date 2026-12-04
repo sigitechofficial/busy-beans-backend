@@ -133,7 +133,35 @@ async function consumePasswordReset(entity, id, providedToken) {
   return true;
 }
 
+// Trusted devices for staff two-factor login: after a verified code with "remember this device", the
+// browser keeps a random token; for 30 days a correct password from that browser skips the code.
+// Only a hash of the token is stored.
+const TRUSTED_DEVICE_SEC = 30 * 24 * 60 * 60;
+
+function trustedDeviceKey(entity, id, token) {
+  const hash = require("crypto").createHash("sha256").update(String(token)).digest("hex");
+  return `trusted_device:${entity}:${id}:${hash}`;
+}
+
+async function rememberTrustedDevice(entity, id) {
+  const token = require("crypto").randomBytes(32).toString("base64url");
+  await withLoginRedisTimeout(
+    redisClient.set(trustedDeviceKey(entity, id, token), "1", { EX: TRUSTED_DEVICE_SEC }),
+    undefined,
+  );
+  return token;
+}
+
+/** False when Redis is down (fails closed: the code is asked for). */
+async function isTrustedDevice(entity, id, token) {
+  if (!token || typeof token !== "string" || token.length > 200) return false;
+  const hit = await withLoginRedisTimeout(redisClient.get(trustedDeviceKey(entity, id, token)), null);
+  return hit === "1";
+}
+
 module.exports = {
+  rememberTrustedDevice,
+  isTrustedDevice,
   grantPasswordReset,
   consumePasswordReset,
   storeAccessToken,
