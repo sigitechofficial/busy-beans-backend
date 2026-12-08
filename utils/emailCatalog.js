@@ -75,6 +75,11 @@ const EMAILS_BY_TYPE = {
     },
     { key: "landing_page_lead", label: "Landing page lead", locked: false },
     {
+      key: "machine_service_reminder",
+      label: "Machine service / warranty reminder",
+      locked: false,
+    },
+    {
       key: "welcome_internal",
       label: "Account created (internal)",
       locked: false,

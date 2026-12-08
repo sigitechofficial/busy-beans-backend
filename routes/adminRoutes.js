@@ -22,6 +22,7 @@ const employeeController = require("../controllers/admin/employeeController");
 const subAdminController = require("../controllers/admin/subAdminController");
 const adminController = require("../controllers/admin/adminController");
 const machineController = require("../controllers/admin/machineController");
+const customerMachineController = require("../controllers/admin/customerMachineController");
 const leadController = require("../controllers/admin/leadController");
 const supplierEmailReminderController = require("../controllers/admin/supplierEmailReminderController");
 
@@ -834,6 +835,13 @@ router.post(
   "/lambda-function/send-daily-eod-digests",
   jobKeyOrStaff,
   dailyEodDigestController.sendDailyEodDigests,
+);
+
+// Machine tracking: email the admin team machines whose service is due / warranty ends soon (daily job).
+router.post(
+  "/lambda-function/send-machine-reminders",
+  jobKeyOrStaff,
+  customerMachineController.sendMachineReminders,
 );
 
 /**
@@ -3838,6 +3846,20 @@ router.post(
 router.get("/coffee-machine/requests", auth.restrictTo("admin", "subAdmin", "adminEmployee"), machineController.coffeeMachineQuries);
 router.get("/get-in-touch", auth.restrictTo("admin", "subAdmin", "adminEmployee"), leadController.getAllGetInTouch);
 router.delete("/get-in-touch/:id", auth.restrictTo("admin", "subAdmin", "adminEmployee"), leadController.deleteGetInTouch);
+
+// Machine tracking: physical machines placed at customers ("Machine Subscriptions" permission).
+const hqStaffOnly = auth.restrictTo(...ADMIN_STAFF_ENTITIES);
+router.get("/coffee-machine-units/suggestions", hqStaffOnly, customerMachineController.machineOrderSuggestions);
+router.get("/coffee-machine-units/report", hqStaffOnly, customerMachineController.machineModelReport);
+router
+  .route("/coffee-machine-units")
+  .get(hqStaffOnly, customerMachineController.listMachines)
+  .post(hqStaffOnly, customerMachineController.createMachine);
+router
+  .route("/coffee-machine-units/:id")
+  .get(hqStaffOnly, customerMachineController.getMachine)
+  .patch(hqStaffOnly, customerMachineController.updateMachine)
+  .delete(hqStaffOnly, customerMachineController.deleteMachine);
 
 router
   .route("/coffee-machine")
