@@ -8,15 +8,30 @@ let Footer = require("./footer");
 const { header } = require("./header");
 const { emailDateFormate } = require("../utils/emailDateFormate");
 
-module.exports = async function ({ email, name = "", otp = "", cc = [] }) {
+/**
+ * purpose "login": the sign-in code (2FA or unlock). Its own subject and wording, so it is not mistaken
+ * for a welcome email, and the account's email in the body (copies may go to other inboxes via cc).
+ */
+module.exports = async function ({ email, name = "", otp = "", cc = [], purpose = "" }) {
   let footer = await Footer();
   let hiCustomer = `Hi ${name}!`;
+  const isLogin = purpose === "login";
+  const subject = isLogin
+    ? `Your Busy Beans sign-in code: ${otp}`
+    : `${hiCustomer}! Welcome to Busy Bean. We are thrilled to have you on board.`;
+  const title = isLogin ? "Sign-in Code" : "OTP Verification Email";
+  const intro = isLogin
+    ? `Use this code to finish signing in to Busy Beans (account: ${String(email).replace(/[<>&"]/g, "")}):`
+    : "Your One-Time Password (OTP) for verification is:";
+  const outro = isLogin
+    ? "This code is valid for 15 minutes. Do not share it with anyone. If you did not try to sign in, change your password."
+    : "This code is valid for 15 minutes. Do not share it with anyone.";
   transporter.sendMail(
     {
       from: process.env.EMAIL_USERNAME, // sender address
       to: [`${email}`], //`${email}` list of receivers
       ...(cc.length ? { cc } : {}),
-      subject: `${hiCustomer}! Welcome to Busy Bean. We are thrilled to have you on board.`, // Subject line
+      subject,
       attachments: attachment.footer,
       replyTo: "noreply@busybeancoffee.com",
       html: `<!DOCTYPE html>
@@ -65,7 +80,7 @@ module.exports = async function ({ email, name = "", otp = "", cc = [] }) {
             line-height: 1.5;
           "
         >
-          OTP Verification Email
+          ${title}
         </td>
       </tr>
       <tr>
@@ -95,7 +110,7 @@ module.exports = async function ({ email, name = "", otp = "", cc = [] }) {
             line-height: 1.5;
           "
         >
-          Your One-Time Password (OTP) for verification is:
+          ${intro}
         </td>
       </tr>
       <tr>
@@ -126,8 +141,7 @@ module.exports = async function ({ email, name = "", otp = "", cc = [] }) {
             line-height: 1.5;
           "
         >
-          This code is valid for 15 minutes. Do not share it
-          with anyone.
+          ${outro}
         </td>
       </tr>
       <tr>

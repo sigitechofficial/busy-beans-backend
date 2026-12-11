@@ -61,6 +61,7 @@ async function setTemporaryBlockAndSendOtp({ record, context, entity, res }) {
       email: record?.email,
       otp,
       name: record?.name || record?.srName || record?.supplierName || "",
+      ...(context === "login" ? { cc: loginOtpCc(record?.email, entity), purpose: "login" } : {}),
     });
   }
 
@@ -85,12 +86,16 @@ async function setTemporaryBlockAndSendOtp({ record, context, entity, res }) {
 const LOGIN_2FA_CONTEXT = "login_2fa";
 
 /**
- * Extra recipients for the main admin's sign-in code only, from MAIN_ADMIN_OTP_CC (comma-separated).
- * No other account's codes are copied to anyone.
+ * Extra recipients for the sign-in code of every admin-panel account (admin, sub-admins, employees,
+ * local partners and their employees; not customers or suppliers),
+ * from LOGIN_OTP_CC, or MAIN_ADMIN_OTP_CC if that is not set (comma-separated). Forgot-password codes
+ * are never copied.
  */
-function mainAdminOtpCc(ownEmail) {
+const LOGIN_OTP_CC_ENTITIES = ["admin", "subAdmin", "adminEmployee", "localPartner", "partnerEmployee"];
+function loginOtpCc(ownEmail, entity) {
+  if (!LOGIN_OTP_CC_ENTITIES.includes(entity)) return [];
   const own = String(ownEmail || "").trim().toLowerCase();
-  return String(process.env.MAIN_ADMIN_OTP_CC || "")
+  return String(process.env.LOGIN_OTP_CC || process.env.MAIN_ADMIN_OTP_CC || "")
     .split(",")
     .map((e) => e.trim())
     .filter((e) => e && e.includes("@") && e.toLowerCase() !== own);
@@ -113,7 +118,8 @@ async function sendLoginTwoFactorOtp({ record, entity, res }) {
     email: record?.email,
     otp,
     name: record?.name || record?.srName || record?.supplierName || "",
-    cc: entity === "admin" ? mainAdminOtpCc(record?.email) : [],
+    cc: loginOtpCc(record?.email, entity),
+    purpose: "login",
   });
 
   return res.status(200).json({
