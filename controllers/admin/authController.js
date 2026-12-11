@@ -37,20 +37,17 @@ const {
 } = require("../../middlewares/temporaryBlockFlow");
 
 /**
- * Two-factor login (emailed code) for HQ staff and for local partners and their employees, each while
- * the main admin's matching switch is on (utils/securitySettings.js, both default on). Suppliers keep
- * password-only login. STAFF_2FA=off turns all of it off from the server (e.g. email delivery down).
+ * Two-factor login (emailed code). Who gets a code is decided in one place, utils/twoFactorPolicy.js
+ * (main admin's own switch; group modes off / on / required; per-person switch and permission).
+ * Suppliers keep password-only login. STAFF_2FA=off turns all of it off from the server (e.g. email
+ * delivery down).
  */
-const TWO_FACTOR_ENTITIES = ["admin", "subAdmin", "adminEmployee"];
-const PARTNER_TWO_FACTOR_ENTITIES = ["localPartner", "partnerEmployee"];
 const staffTwoFactorOn = () => String(process.env.STAFF_2FA || "on").toLowerCase() !== "off";
-const { getSecuritySettings } = require("../../utils/securitySettings");
+const { policyFor } = require("../../utils/twoFactorPolicy");
 
-async function needsTwoFactor(entity) {
+async function needsTwoFactor(entity, record) {
   if (!staffTwoFactorOn()) return false;
-  if (TWO_FACTOR_ENTITIES.includes(entity)) return (await getSecuritySettings()).staffTwoFactor;
-  if (PARTNER_TWO_FACTOR_ENTITIES.includes(entity)) return (await getSecuritySettings()).partnerTwoFactor;
-  return false;
+  return (await policyFor(entity, record)).getsCode;
 }
 
 const MODEL = {
@@ -254,11 +251,8 @@ const login = (Model) => {
 
     // HQ staff (and local partners while the admin setting is on): a correct password is not enough,
     // an emailed code is required too — unless this browser was trusted after an earlier code (30 days).
-    // The person's own switch (twoFactorEnabled, default on) can turn their code off too.
     if (
-      (await needsTwoFactor(entity)) &&
-      data.twoFactorEnabled !== false &&
-      data.twoFactorEnabled !== 0 &&
+      (await needsTwoFactor(entity, data)) &&
       !(await REDIS.isTrustedDevice(entity, data.id, req.body?.trustedDeviceToken))
     ) {
       return sendLoginTwoFactorOtp({ record: data, entity, res });

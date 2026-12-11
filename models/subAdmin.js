@@ -49,6 +49,13 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
         defaultValue: true,
       },
+      // Main admin's permission for this person to turn their own code off while their group's
+      // two-step mode is "required" (utils/twoFactorPolicy.js). Default no.
+      twoFactorMayDisable: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      },
       verificationRequired: {
         type: DataTypes.BOOLEAN,
         allowNull: false,

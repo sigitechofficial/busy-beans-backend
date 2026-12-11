@@ -3781,6 +3781,8 @@ router.get("/global-search", globalSearchController.search);
 router.get("/security-settings", securitySettingsController.onlyMainAdmin, securitySettingsController.get);
 router.patch("/security-settings", securitySettingsController.onlyMainAdmin, securitySettingsController.update);
 router.get("/security-settings/two-factor-off", securitySettingsController.onlyMainAdmin, myTwoFactorController.listOff);
+router.get("/security-settings/two-factor-users", securitySettingsController.onlyMainAdmin, securitySettingsController.listPeople);
+router.patch("/security-settings/two-factor-users", securitySettingsController.onlyMainAdmin, securitySettingsController.setMayDisable);
 
 /** Each signed-in person's own two-step verification switch (see controllers/admin/myTwoFactorController.js). */
 router.get("/my-two-factor", myTwoFactorController.get);
