@@ -68,6 +68,31 @@ const permissionInclude = { model: permission, attributes: ["id", "key"] };
 const hintedEntityFrom = (req) =>
   req.body?.entity || req.body?.loginOtpEntity || "";
 
+/**
+ * The account an OTP check or password reset refers to, by id. Ids repeat across tables (sub-admin 1
+ * and the main admin 1, employee 1 and partner 1), so when the sign-in / forgot step told the panel
+ * which kind of account it is (body "entity"), that table is used; without a hint the old order stays.
+ */
+async function findAccountById({ Model, entity, id, req, attributes }) {
+  const hinted = hintedEntityFrom(req);
+  if (entity === "admin" && hinted === "subAdmin") {
+    const data = await subAdmin.findOne({ where: { id, deleted: 0 }, include: permissionInclude });
+    return { data, resolvedEntity: "subAdmin" };
+  }
+  if ((entity === "admin" && hinted === "adminEmployee") || (entity === "localPartner" && hinted === "partnerEmployee")) {
+    const owner = hinted === "adminEmployee" ? { accountId: { [Op.ne]: null } } : { salesRepId: { [Op.ne]: null } };
+    const data = await employee.findOne({ where: { id, deleted: 0, ...owner }, include: permissionInclude });
+    return { data, resolvedEntity: hinted };
+  }
+  let data = await Model.findOne({ where: { id, deleted: 0 }, attributes });
+  let resolvedEntity = entity;
+  if (!data && (entity === "admin" || entity === "localPartner")) {
+    data = await employee.findOne({ where: { id, deleted: 0 }, include: permissionInclude });
+    if (data) resolvedEntity = data.accountId ? "adminEmployee" : "partnerEmployee";
+  }
+  return { data, resolvedEntity };
+}
+
 const assignDeviceTokenFields = (entity, id, tokenId) => {
   if (!tokenId) return;
   const input = { tokenId };
@@ -229,8 +254,11 @@ const login = (Model) => {
 
     // HQ staff (and local partners while the admin setting is on): a correct password is not enough,
     // an emailed code is required too — unless this browser was trusted after an earlier code (30 days).
+    // The person's own switch (twoFactorEnabled, default on) can turn their code off too.
     if (
       (await needsTwoFactor(entity)) &&
+      data.twoFactorEnabled !== false &&
+      data.twoFactorEnabled !== 0 &&
       !(await REDIS.isTrustedDevice(entity, data.id, req.body?.trustedDeviceToken))
     ) {
       return sendLoginTwoFactorOtp({ record: data, entity, res });
@@ -353,34 +381,13 @@ const resendOtp = (Model, entity) =>
 const otpVerification = (Model, entity) =>
   catchAsync(async (req, res, next) => {
     const { otp, id, on } = req.body;
-    let resolvedEntity = entity;
-
-    let data = await Model.findOne({
-      where: { id, deleted: 0 },
-      attributes: {
-        exclude: [`deleted`, `updatedAt`, `deletedAt`],
-      },
+    const { data, resolvedEntity } = await findAccountById({
+      Model,
+      entity,
+      id,
+      req,
+      attributes: { exclude: [`deleted`, `updatedAt`, `deletedAt`] },
     });
-
-    if (!data && (entity === "admin" || entity === "localPartner")) {
-      const hinted = hintedEntityFrom(req);
-      if (entity === "admin" && hinted === "subAdmin") {
-        data = await subAdmin.findOne({
-          where: { id, deleted: 0 },
-          include: permissionInclude,
-        });
-        if (data) resolvedEntity = "subAdmin";
-      }
-      if (!data) {
-        data = await employee.findOne({
-          where: { id, deleted: 0 },
-          include: permissionInclude,
-        });
-        if (data) {
-          resolvedEntity = data.accountId ? "adminEmployee" : "partnerEmployee";
-        }
-      }
-    }
 
     if (!data) {
       return next(new AppError("User not found", 200));
@@ -460,30 +467,13 @@ const otpVerification = (Model, entity) =>
 
 const resetPassword = (Model, entity) =>
   catchAsync(async (req, res, next) => {
-    let resolvedEntity = entity;
-    let data = await Model.findOne({
-      where: { id: req.body?.id, deleted: 0 },
-      attributes: {
-        exclude: ["updatedAt", "deleted", "deletedAt", "latestOtp"],
-      },
+    const { data, resolvedEntity } = await findAccountById({
+      Model,
+      entity,
+      id: req.body?.id,
+      req,
+      attributes: { exclude: ["updatedAt", "deleted", "deletedAt", "latestOtp"] },
     });
-    if (!data && (entity == "admin" || entity == "localPartner")) {
-      const hinted = hintedEntityFrom(req);
-      if (entity == "admin" && hinted === "subAdmin") {
-        data = await subAdmin.findOne({
-          where: { id: req.body?.id, deleted: 0 },
-        });
-        if (data) resolvedEntity = "subAdmin";
-      }
-      if (!data) {
-        data = await employee.findOne({
-          where: { id: req.body?.id, deleted: 0 },
-        });
-        if (data) {
-          resolvedEntity = data.accountId ? "adminEmployee" : "partnerEmployee";
-        }
-      }
-    }
     // 2) Only after a correct forgot-password OTP for this account (one-time grant).
     if (
       !data ||

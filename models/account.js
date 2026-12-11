@@ -23,6 +23,13 @@ module.exports = (sequelize, DataTypes) => {
         type: DataTypes.INTEGER,
         allowNull: true,
       },
+      // Per-account two-step sign-in switch (the user's own choice; the main admin's global switch
+      // still decides whether 2FA applies at all). Default on.
+      twoFactorEnabled: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: true,
+      },
       verificationRequired: {
         type: DataTypes.BOOLEAN,
         allowNull: false,

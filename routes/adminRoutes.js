@@ -9,6 +9,7 @@ const customerController = require("../controllers/admin/customerController");
 const customerMergeController = require("../controllers/admin/customerMergeController");
 const globalSearchController = require("../controllers/admin/globalSearchController");
 const securitySettingsController = require("../controllers/admin/securitySettingsController");
+const myTwoFactorController = require("../controllers/admin/myTwoFactorController");
 const orderFrequencyController = require("../controllers/admin/orderFrequencyController");
 const supplierController = require("../controllers/admin/supplierController");
 const salesRepController = require("../controllers/admin/salesRepController");
@@ -3779,6 +3780,11 @@ router.get("/global-search", globalSearchController.search);
 /** Security settings (main admin only): two-step verification for local partners on/off. */
 router.get("/security-settings", securitySettingsController.onlyMainAdmin, securitySettingsController.get);
 router.patch("/security-settings", securitySettingsController.onlyMainAdmin, securitySettingsController.update);
+router.get("/security-settings/two-factor-off", securitySettingsController.onlyMainAdmin, myTwoFactorController.listOff);
+
+/** Each signed-in person's own two-step verification switch (see controllers/admin/myTwoFactorController.js). */
+router.get("/my-two-factor", myTwoFactorController.get);
+router.patch("/my-two-factor", myTwoFactorController.update);
 
 router.get("/view-customer-detail/:id", customerController.customerDetail);
 
