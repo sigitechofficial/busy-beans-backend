@@ -17,6 +17,8 @@ const SKIP_PATHS = [
 /** Authenticated self-service; does not use sub-admins_* management keys. */
 const SELF_PROFILE_PATHS = [
   /^\/api\/v1\/admin\/sub-admin\/me\/?$/i,
+  // Each person's own two-step verification switch.
+  /^\/api\/v1\/admin\/my-two-factor\/?$/i,
   // Global search checks the sub-admin's permission keys per result group itself.
   /^\/api\/v1\/admin\/global-search\/?$/i,
 ];
