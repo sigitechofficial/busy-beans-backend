@@ -22,6 +22,7 @@ const Event = require("../events/userAccountRelatedEvents");
 const { response } = require("../../utils/response");
 const bcrypt = require("bcryptjs");
 const Stripe = require("../stripe");
+const { pickFields } = require("../../utils/orderAccess");
 const {
   setTemporaryBlockAndSendOtp,
   setForgotPasswordOtpAndReturnSuccess,
@@ -64,6 +65,54 @@ const returnAdminApprovalRequired = (
     }),
   );
 
+/** What a new customer may tell us. Approval, discount, partner, Stripe ids etc. are for HQ only. */
+const SIGNUP_FIELDS = [
+  "name",
+  "email",
+  "password",
+  "phoneNumber",
+  "countryCode",
+  "saleTaxNumber",
+  "emailToSendInvoices",
+  "dispatchEmail",
+  "companyName",
+];
+const SIGNUP_ADDRESS_FIELDS = [
+  "companyaddress",
+  "addressLineOne",
+  "addressLineTwo",
+  "town",
+  "zipCode",
+  "country",
+  "state",
+  "lat",
+  "lng",
+  "shippingContact",
+];
+const MIN_PASSWORD_LENGTH = 6; // same as the websites' sign-up and reset forms
+const isPasswordLongEnough = (value) =>
+  typeof value === "string" && value.trim().length >= MIN_PASSWORD_LENGTH;
+const PASSWORD_TOO_SHORT_MESSAGE = `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
+
+/** The emailed 4-digit code as a number, or null. Never compare an empty code: many accounts have none. */
+const readCode = (value) => {
+  const text = String(value ?? "").trim();
+  return /^\d{4}$/.test(text) ? Number(text) : null;
+};
+
+/** Codes are 4 digits: after 5 wrong tries the code is dropped, so it cannot be guessed. */
+const rejectCode = async (customer, next) => {
+  const wrong = await REDIS.incrementLoginFailedAttempts("user_code", customer.id);
+  if (wrong < REDIS.LOGIN_FAILED_MAX_ATTEMPTS)
+    return next(new AppError("Invalid OTP", 200));
+  customer.latestOtp = null;
+  await clearTemporaryBlock(customer);
+  await REDIS.resetLoginFailedAttempts("user_code", customer.id);
+  return next(
+    new AppError("Too many wrong codes. Please request a new code.", 200),
+  );
+};
+
 const signToken = (data) =>
   jwt.sign(
     data,
@@ -91,6 +140,8 @@ const createSendToken = (input, statusCode, req, res, tokenId = "") => {
 
   // Remove password from output
   input.password = undefined;
+  input.latestOtp = undefined;
+  input.verificationOtp = undefined;
   input.updatedAt = undefined;
   input.deletedAt = undefined;
   input.deleted = undefined;
@@ -104,8 +155,19 @@ const createSendToken = (input, statusCode, req, res, tokenId = "") => {
   });
 };
 
+// Never log this body or the new customer: they carry the password and the emailed code.
 exports.signup = catchAsync(async (req, res, next) => {
-  console.log("ðŸš€ ~ exports.signup=catchAsync ~  req.body keys:", Object.keys(req.body || {}));
+  const info = pickFields(req.body?.info || {}, SIGNUP_FIELDS);
+  const shipping = pickFields(req.body?.address || {}, SIGNUP_ADDRESS_FIELDS);
+  const billing = pickFields(req.body?.billingAddress || {}, SIGNUP_ADDRESS_FIELDS);
+  if (!isPasswordLongEnough(info.password))
+    return next(new AppError(PASSWORD_TOO_SHORT_MESSAGE, 400));
+  // The email column is unique, deleted customers included. Checked here because the database error
+  // is logged with the whole customer.
+  const taken =
+    typeof info.email === "string" &&
+    (await user.count({ where: { email: info.email }, paranoid: false }));
+  if (taken) return next(new AppError("User already exists with this email", 400));
 
   const OTP = otpGenerator.generate(4, {
     lowerCaseAlphabets: false,
@@ -113,36 +175,21 @@ exports.signup = catchAsync(async (req, res, next) => {
     specialChars: false,
   });
 
-  const registerBy = req.body?.info?.registerBy || "email";
-  req.body.info.registerBy = registerBy;
+  // Every sign-up here confirms the email with a code and then waits for admin approval.
+  info.registerBy = "email";
+  info.createdBy = "registration";
+  info.latestOtp = OTP;
 
-  if (registerBy === "email") {
-    delete req.body.info.verifiedAt;
-    delete req.body.info.approvedByAdmin;
-  } else {
-    req.body.info.verifiedAt = Date.now();
-    req.body.info.approvedByAdmin = Date.now();
+  if (shipping.state) {
+    const sr = await salesRep.findAll({ where: { state: shipping.state } });
+    if (sr.length === 1) info.salesRepId = sr[0].id;
   }
+  const newUser = await user.create(info);
 
-  const sr = await salesRep.findAll({
-    where: { state: req.body?.address?.state },
-  });
-
-  if (sr && sr.length === 1) {
-    req.body.info.salesRepId = sr[0]?.id;
-  }
-  console.log("ðŸš€ ~ exports.signup=catchAsync ~ sr:", sr?.id);
-  req.body.info.latestOtp = OTP;
-  const newUser = await user.create(req.body?.info);
-
-  req.body.address.userId = newUser?.id;
-  req.body.billingAddress.userId = newUser?.id;
-  const defaultAddress = await address.create(req.body?.address);
-  billingAddress.create(req.body?.billingAddress);
-  console.log(
-    "ðŸš€ ~ exports.signup=catchsasdsadasdasdasdsdAsync ~ req.body?.address:",
-    defaultAddress,
-  );
+  await address.create({ ...shipping, status: true, userId: newUser.id });
+  billingAddress
+    .create({ ...billing, status: true, userId: newUser.id })
+    .catch((error) => console.error("sign-up billing address not saved:", error.message));
 
   const stripeCustomerId = await Stripe.addCustomer({
     email: newUser?.email,
@@ -150,30 +197,23 @@ exports.signup = catchAsync(async (req, res, next) => {
   });
   newUser.stripeCustomerId = stripeCustomerId;
   await newUser.save();
-  const input = JSON.parse(JSON.stringify(newUser));
-  input.address = defaultAddress;
-  if (registerBy === "email") {
-    Event.otpToUsersEvent({
-      email: newUser?.email,
-      name: newUser.name,
-      otp: OTP,
-    });
-    return res.status(200).json(
-      response({
+  Event.otpToUsersEvent({
+    email: newUser?.email,
+    name: newUser.name,
+    otp: OTP,
+  });
+  return res.status(200).json(
+    response({
+      message: "OTP sent to your email!",
+      data: {
         message: "OTP sent to your email!",
         data: {
-          message: "OTP sent to your email!",
-          data: {
-            id: input?.id,
-            email: input?.email,
-          },
+          id: newUser.id,
+          email: newUser.email,
         },
-      }),
-    );
-  }
-
-  Event.userAccountCreatedEvent({ email: newUser?.email, name: newUser?.name });
-  createSendToken(newUser, 201, req, res);
+      },
+    }),
+  );
 });
 
 exports.login = catchAsync(async (req, res, next) => {
@@ -288,7 +328,8 @@ exports.stripeAchPayment = catchAsync(async (req, res, next) => {
 });
 
 exports.otpVerification = catchAsync(async (req, res, next) => {
-  const { otp, id, on } = req.body;
+  const { id, on } = req.body;
+  const otp = readCode(req.body?.otp);
 
   // 2) Check if user exists && password is correct
   const customer = await user.findOne({
@@ -303,7 +344,6 @@ exports.otpVerification = catchAsync(async (req, res, next) => {
       exclude: [`deleted`, `updatedAt`, `deletedAt`],
     },
   });
-  console.log("ðŸš€ ~ exports.login=catchAsync ~ customer:", customer);
 
   if (!customer) {
     return next(new AppError("User not found", 200));
@@ -314,12 +354,17 @@ exports.otpVerification = catchAsync(async (req, res, next) => {
     verificationOn = "signup";
   }
 
-  if (customer.latestOtp == otp && verificationOn == "signup") {
-    if (!customer.verifiedAt) {
-      customer.verifiedAt = Date.now();
-      await customer.save();
-      Event.customerRegistrationAdminNotifyEvent({ customer });
-    }
+  if (otp === null) return next(new AppError("Invalid OTP", 200));
+
+  if (verificationOn === "signup" && !customer.verifiedAt) {
+    // After 5 wrong passwords the emailed code is the unlock code; it confirms the email just as well.
+    const isUnlockCode = isValidTemporaryBlockOtp({ record: customer, otp, context: "login" });
+    if (!isUnlockCode && Number(customer.latestOtp) !== otp) return rejectCode(customer, next);
+    customer.verifiedAt = Date.now();
+    customer.latestOtp = null; // works once
+    await clearTemporaryBlock(customer);
+    await REDIS.resetLoginFailedAttempts("user_code", customer.id);
+    Event.customerRegistrationAdminNotifyEvent({ customer });
 
     if (needsAdminApproval(customer)) {
       return returnAdminApprovalRequired(res, customer);
@@ -338,9 +383,10 @@ exports.otpVerification = catchAsync(async (req, res, next) => {
       verificationOn || customer?.verificationContext,
     );
     if (!isValidTemporaryBlockOtp({ record: customer, otp, context })) {
-      return next(new AppError("Invalid OTP", 200));
+      return rejectCode(customer, next);
     }
     await clearTemporaryBlock(customer);
+    await REDIS.resetLoginFailedAttempts("user_code", customer.id);
     if (context === "login") {
       await REDIS.resetLoginFailedAttempts("user", customer.id);
       if (needsAdminApproval(customer)) {
@@ -463,9 +509,15 @@ exports.resendOtp = catchAsync(async (req, res, next) => {
     return next(new AppError("There is no user with email address.", 404));
   }
 
-  const requestedContext = normalizeVerificationContext(
+  let requestedContext = normalizeVerificationContext(
     req.body?.on || req.params?.type || customer?.verificationContext,
   );
+  // The websites ask for "signup" on every resend, also while unlocking a login.
+  if (requestedContext === "signup" && customer.verifiedAt) {
+    if (customer.verificationContext !== "login")
+      return next(new AppError("Your email is already verified. Please sign in.", 200));
+    requestedContext = "login";
+  }
 
   if (requestedContext === "signup") {
     const OTP = otpGenerator.generate(4, {
@@ -504,8 +556,9 @@ exports.resendOtp = catchAsync(async (req, res, next) => {
 });
 
 exports.resetPassword = catchAsync(async (req, res, next) => {
+  if (!isPasswordLongEnough(req.body?.password))
+    return next(new AppError(PASSWORD_TOO_SHORT_MESSAGE, 400));
   // 1) Get user based on the token
-
   const customer = await user.findOne({
     where: { id: req.body?.userId, deleted: 0 },
     include: {
@@ -522,11 +575,21 @@ exports.resetPassword = catchAsync(async (req, res, next) => {
   ) {
     return next(new AppError("Token is invalid or has expired", 400));
   }
+  // The reset code was emailed, so it also confirms the address.
+  const newlyVerified = !customer.verifiedAt;
+  if (newlyVerified) {
+    customer.verifiedAt = Date.now();
+    customer.latestOtp = null;
+  }
   customer.password = req.body.password;
   await customer.save();
+  if (newlyVerified && isEmailSelfRegistration(customer))
+    Event.customerRegistrationAdminNotifyEvent({ customer });
 
-  customer.password = undefined;
   await purgeSessionsAndDeviceTokens({ entity: "user", id: customer.id });
+  if (needsAdminApproval(customer)) {
+    return returnAdminApprovalRequired(res, customer, ADMIN_APPROVAL_PENDING_MESSAGE);
+  }
   if (req.body?.tokenId) {
     deviceToken.create({ tokenId: req.body?.tokenId, userId: customer.id });
   }
