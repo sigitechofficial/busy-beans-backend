@@ -38,6 +38,7 @@
     "stripe:webhook-secret-test": "node scripts/stripeWebhookSecretTest.js",
     "lead-pipeline-test": "node scripts/leadPipelineTest.js",
     "marketing:tracking-settings-test": "node marketing/scripts/trackingSettingsTest.js",
+    "marketing:blogs-test": "node marketing/scripts/blogsTest.js",
     "marketing:consent-log-test": "node marketing/scripts/consentLogTest.js",
     "marketing:product-analytics-test": "node marketing/scripts/productAnalyticsTest.js",
     "marketing:backfill-product-analytics": "node marketing/scripts/backfillProductAnalytics.js",

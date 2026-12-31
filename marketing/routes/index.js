@@ -2,6 +2,7 @@ const express = require("express");
 const { marketingRequestLogger } = require("../middlewares/requestLogger");
 const authRoutes = require("./auth.routes");
 const landingPagesRoutes = require("./admin/landingPages.routes");
+const blogsRoutes = require("./admin/blogs.routes");
 const mediaRoutes = require("./admin/media.routes");
 const trackingRoutes = require("./admin/tracking.routes");
 const productsRoutes = require("./admin/products.routes");
@@ -15,6 +16,7 @@ const seedRoutes = require("./admin/seed.routes");
 const leadSubmissionsAdminRoutes = require("./admin/leadSubmissions.routes");
 const analyticsRoutes = require("./admin/analytics.routes");
 const landingPagesPublicRoutes = require("./site/landingPagesPublic.routes");
+const blogsPublicRoutes = require("./site/blogsPublic.routes");
 const leadSubmissionsRoutes = require("./site/leadSubmissions.routes");
 const publicTrackingRoutes = require("./site/tracking.routes");
 
@@ -32,6 +34,7 @@ router.get("/health", (_req, res) => {
 
 router.use("/auth", authRoutes);
 router.use("/admin/landing-pages", landingPagesRoutes);
+router.use("/admin/blogs", blogsRoutes);
 router.use("/admin/media", mediaRoutes);
 router.use("/admin/tracking", trackingRoutes);
 router.use("/admin/products", productsRoutes);
@@ -45,6 +48,7 @@ router.use("/admin/seed", seedRoutes);
 router.use("/admin/lead-submissions", leadSubmissionsAdminRoutes);
 router.use("/admin/analytics", analyticsRoutes);
 router.use("/public/landing-pages", landingPagesPublicRoutes);
+router.use("/public/blogs", blogsPublicRoutes);
 router.use("/public/lead-submissions", leadSubmissionsRoutes);
 router.use("/public/tracking", publicTrackingRoutes);
 
