@@ -4,40 +4,32 @@ const AppError = require("../../utils/appError");
 const factory = require("../handlerFactory");
 const { response } = require("../../utils/response");
 const bcrypt = require("bcryptjs");
+const { pickFields } = require("../../utils/orderAccess");
 
+/** What customers may change about themselves. Discounts, approval, Stripe ids etc. are for HQ only. */
+const OWN_PROFILE_FIELDS = ["name", "companyName", "phoneNumber", "countryCode", "saleTaxNumber", "emailToSendInvoices"];
+const MIN_PASSWORD_LENGTH = 8;
+
+// Never log this body: it can carry the current and the new password.
 exports.updateProfile = catchAsync(async (req, res, next) => {
-  console.log("🚀 ~ req.body keys:", Object.keys(req.body || {}));
+  const userData = req.body?.userData;
+  if (req.user.id && userData) {
+    const changes = pickFields(userData, OWN_PROFILE_FIELDS);
+    const customer = await user.findOne({ where: { id: req.user.id, deleted: 0 } });
+    if (!customer) return next(new AppError("Account not found", 404));
 
-  console.log("🚀 ~ req.user.Id:", req.user.id);
-
-  console.log("🚀 ~ req.body?.userData:", req.body?.userData);
-  if (req.user.id && req.body?.userData) {
-    req.body.userData.email = undefined;
-    // req.body.userData.password = undefined;
-    const customer = await user.findOne({
-      where: { id: req.user.id, deleted: 0 },
-    });
-    if (req.body?.userData?.newPassword) {
-      const isMatch = await bcrypt.compare(
-        req.body.userData.oldPassword,
-        customer?.password
-      ); // password == customer?.password;
-      console.log(
-        "Ã°Å¸Å¡â‚¬ ~ exports.login=catchAsync ~ isMatch?.isMatch:",
-        isMatch
-      );
-      console.log("🚀 ~ req.body?.userData:", req.body?.userData);
-      if (!isMatch) {
-        return next(new AppError("Incorrect current password", 401));
+    if (userData.newPassword) {
+      // 400, not 401: the websites treat a 401 as an expired login and sign the customer out.
+      const isMatch =
+        Boolean(customer.password) && (await bcrypt.compare(String(userData.oldPassword || ""), customer.password));
+      if (!isMatch) return next(new AppError("Current password is incorrect.", 400));
+      if (typeof userData.newPassword !== "string" || userData.newPassword.length < MIN_PASSWORD_LENGTH) {
+        return next(new AppError(`New password must be at least ${MIN_PASSWORD_LENGTH} characters.`, 400));
       }
-      req.body.userData.password = req.body?.userData?.newPassword;
+      changes.password = userData.newPassword; // hashed by the model's beforeUpdate hook
     }
-    console.log("🚀 ~ req.body.userData:", req.body.userData);
-    req.body.userData.id = undefined;
-    await user.update(req.body?.userData, {
-      where: { id: req.user.id },
-      individualHooks: true,
-    });
+
+    await customer.update(changes);
   }
 
   if (req.body?.addressId) {

@@ -12,6 +12,7 @@
  * subscription and employees, and removes all of it at the end.
  */
 require("dotenv").config();
+const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const redis = require("redis");
 const {
@@ -156,6 +157,25 @@ async function run() {
   r = await call(`/api/v1/users/drawer/update-profile`, { token: tA, method: "PUT", body: { addressId: addrB.id, addressData: { addressLineOne: "HACKED" } } });
   check(r.status === 404, `customer cannot edit another customer's address (got ${r.status})`);
   check((await address.findByPk(addrB.id, { raw: true })).addressLineOne === `${RUN} 1 Secret St`, "other customer's address unchanged");
+  // Own profile: only the listed fields; the password only with the current one, and never a 401 (= signed out).
+  const OLD_PW = `${RUN}-old1`;
+  const NEW_PW = `${RUN}-new1`;
+  await user.update({ password: bcrypt.hashSync(OLD_PW, 4), defaultDiscount: 0 }, { where: { id: A.id }, hooks: false });
+  const profile = (userData) => call(`/api/v1/users/drawer/update-profile`, { token: tA, method: "PUT", body: { userData } });
+  const passwordIs = async (plain) => bcrypt.compareSync(plain, (await user.findByPk(A.id, { raw: true })).password);
+  r = await profile({ companyName: `${RUN} Co`, defaultDiscount: 99, email: `${RUN}-x@example.test`, password: "sneaky-password1" });
+  const rowA = await user.findByPk(A.id, { raw: true });
+  check(r.status === 200 && rowA.companyName === `${RUN} Co`, `customer saves own company name (got ${r.status})`);
+  check(Number(rowA.defaultDiscount || 0) === 0 && rowA.email === A.email, "customer cannot set own discount or email");
+  check(await passwordIs(OLD_PW), "password cannot be set without the current one");
+  r = await profile({ oldPassword: "wrong", newPassword: NEW_PW });
+  check(r.status === 400 && (await passwordIs(OLD_PW)), `wrong current password refused with 400 (got ${r.status})`);
+  r = await profile({ newPassword: NEW_PW });
+  check(r.status === 400 && (await passwordIs(OLD_PW)), `missing current password refused (got ${r.status})`);
+  r = await profile({ oldPassword: OLD_PW, newPassword: "short1" });
+  check(r.status === 400 && (await passwordIs(OLD_PW)), `short new password refused (got ${r.status})`);
+  r = await profile({ oldPassword: OLD_PW, newPassword: NEW_PW });
+  check(r.status === 200 && (await passwordIs(NEW_PW)), `password changed with the current one (got ${r.status})`);
   if (subB) {
     r = await call(`/api/v1/users/subscriptions/${subB.id}/cancel`, { token: tA, method: "POST" });
     check(r.status === 404, `customer cannot cancel another customer's subscription (got ${r.status})`);
