@@ -8,6 +8,7 @@ router.use(marketingProtect);
 
 router.get("/", blogsController.list);
 router.post("/", blogsController.create);
+router.post("/import", blogsController.importArticle);
 router.get("/:id", blogsController.getById);
 router.patch("/:id", blogsController.update);
 router.delete("/:id", blogsController.remove);
