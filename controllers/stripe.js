@@ -7,10 +7,12 @@ const stripe = new Stripe(STRIPE_SECRET_KEY, {
   // beta: ["financial_connections_sessions_beta"] // ✅ Add this line
 });
 
-const { billingAddress, user } = require("../models");
+const { billingAddress, user, order: orderModel, partnerOrder } = require("../models");
 
 const AppError = require("../utils/appError");
 const { isPulledOut } = require("../utils/pulloutState");
+const { checkoutReturnUrls } = require("../utils/checkoutReturn");
+const { ensurePayToken } = require("../utils/payLink");
 
 /**
  * Get or create Stripe customer on connected account for direct-partner.
@@ -845,9 +847,14 @@ async function createStripeAccountLink({ accountId, returnUrl }) {
 //   }
 // }
 
-/** Storefront origin for Stripe Checkout return URLs (staging must not bounce to prod). */
-function checkoutReturnOrigin() {
-  return (process.env.WEBSITE_PUBLIC_URL || "https://www.busybeancoffee.com").replace(/\/+$/, "");
+/** Return URLs for one invoice; without a pay code the customer can still pay again signed in. */
+async function invoiceReturnUrls(order) {
+  const orderType = order.orderOf === "local-partner" ? "local-partner" : "customer";
+  const payToken = await ensurePayToken(orderType === "local-partner" ? partnerOrder : orderModel, order.id).catch((err) => {
+    console.error("[pay-link] pay code not created:", err.message);
+    return null;
+  });
+  return checkoutReturnUrls({ orderIds: [order.id], orderType, payToken });
 }
 
 async function createInvoiceWithItems({ order, currency = "usd" }) {
@@ -894,8 +901,7 @@ async function createInvoiceWithItems({ order, currency = "usd" }) {
     payment_method_types: ["card"],
     mode: "payment",
     line_items,
-    success_url: `${checkoutReturnOrigin()}/products?status=success`,
-    cancel_url: `${checkoutReturnOrigin()}/products?status=cancel`,
+    ...(await invoiceReturnUrls(order)),
     saved_payment_method_options: { payment_method_save: "enabled" },
     payment_intent_data: {
       description: `Payment for invoice ${order?.invoiceNumber}.`,

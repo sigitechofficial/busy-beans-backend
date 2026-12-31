@@ -6,6 +6,7 @@ const stripe = new StripeSdk(STRIPE_SECRET_KEY, { apiVersion: "2022-11-15" });
 
 const { user } = require("../models");
 const StripeLegacy = require("./stripe");
+const { checkoutReturnUrls } = require("../utils/checkoutReturn");
 
 function estimateStripeFeeFromDollars(amountInDollars) {
   const parsed = parseFloat(amountInDollars);
@@ -114,8 +115,7 @@ async function createMultiInvoiceCheckoutSession({
     mode: "payment",
     line_items,
     metadata,
-    success_url: "https://www.busybeancoffee.com/products?status=success",
-    cancel_url: "https://www.busybeancoffee.com/products?status=cancel",
+    ...checkoutReturnUrls({ orderIds: orders.map((o) => o.id) }),
     saved_payment_method_options: { payment_method_save: "enabled" },
     payment_intent_data: {
       description,
