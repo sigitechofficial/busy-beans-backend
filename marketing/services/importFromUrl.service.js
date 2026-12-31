@@ -18,7 +18,21 @@ const net = require("net");
 const MAX_REDIRECTS = 3;
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 2 * 1024 * 1024;
-const ALLOWED_TYPES = ["text/html", "application/xhtml+xml"];
+const HTML_PAGE = {
+  types: ["text/html", "application/xhtml+xml"],
+  accept: "text/html,application/xhtml+xml;q=0.9",
+  maxBytes: MAX_BYTES,
+  wrongType: "That URL is not an HTML page.",
+  tooLarge: "The page is larger than 2 MB.",
+};
+/** Articles only use these; SVG is left out because it can carry scripts. */
+const IMAGE_FILE = {
+  types: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+  accept: "image/jpeg,image/png,image/webp,image/gif",
+  maxBytes: 10 * 1024 * 1024,
+  wrongType: "That URL is not a JPG, PNG, WebP or GIF image.",
+  tooLarge: "The image is larger than 10 MB.",
+};
 const USER_AGENT = "BusyBeansPageImporter/1.0 (+https://www.busybeancoffee.com)";
 
 function importError(message, code = "IMPORT_URL_FAILED", status = 400) {
@@ -130,7 +144,7 @@ function decodeBody(buffer, contentType) {
 }
 
 /** One request (no redirect following), pinned to a vetted IP. */
-function requestOnce(url, deadline) {
+function requestOnce(url, deadline, kind = HTML_PAGE) {
   return new Promise((resolve, reject) => {
     resolvePublicAddress(url.hostname)
       .then(({ address, family }) => {
@@ -143,7 +157,7 @@ function requestOnce(url, deadline) {
             method: "GET",
             headers: {
               "User-Agent": USER_AGENT,
-              Accept: "text/html,application/xhtml+xml;q=0.9",
+              Accept: kind.accept,
               "Accept-Encoding": "identity",
             },
             // Pin the connection to the address we checked (TLS still verifies the host name).
@@ -164,22 +178,22 @@ function requestOnce(url, deadline) {
               return reject(importError(`The page returned HTTP ${status}.`));
             }
             const contentType = String(res.headers["content-type"] || "").toLowerCase();
-            if (!ALLOWED_TYPES.some((t) => contentType.startsWith(t))) {
+            if (!kind.types.some((t) => contentType.startsWith(t))) {
               res.resume();
-              return reject(importError("That URL is not an HTML page."));
+              return reject(importError(kind.wrongType));
             }
             const declared = Number(res.headers["content-length"] || 0);
-            if (declared > MAX_BYTES) {
+            if (declared > kind.maxBytes) {
               res.resume();
-              return reject(importError("The page is larger than 2 MB.", "IMPORT_URL_TOO_LARGE"));
+              return reject(importError(kind.tooLarge, "IMPORT_URL_TOO_LARGE"));
             }
             const chunks = [];
             let size = 0;
             res.on("data", (chunk) => {
               size += chunk.length;
-              if (size > MAX_BYTES) {
+              if (size > kind.maxBytes) {
                 req.destroy();
-                reject(importError("The page is larger than 2 MB.", "IMPORT_URL_TOO_LARGE"));
+                reject(importError(kind.tooLarge, "IMPORT_URL_TOO_LARGE"));
                 return;
               }
               chunks.push(chunk);
@@ -234,34 +248,43 @@ function absolutizeHtml(html, base) {
     .replace(CSS_URL, (_m, q, v) => `url(${q}${absolutize(v, base)}${q})`);
 }
 
-/**
- * @returns {Promise<{ html: string, finalUrl: string, bytes: number, title: string | null }>}
- */
-async function importFromUrl(rawUrl, { requestOnceImpl = requestOnce } = {}) {
+/** Follows redirects, checking every hop. */
+async function fetchPublic(rawUrl, kind, requestOnceImpl) {
   let url = validateUrl(rawUrl);
   const deadline = Date.now() + TIMEOUT_MS;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     // eslint-disable-next-line no-await-in-loop
-    const result = await requestOnceImpl(url, deadline);
-    if (result.redirect) {
-      if (hop === MAX_REDIRECTS) throw importError("Too many redirects.");
-      url = validateUrl(new URL(result.redirect, url).toString());
-      continue;
-    }
-    const text = decodeBody(result.body, result.contentType);
-    const titleMatch = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(text);
-    return {
-      html: absolutizeHtml(text, url.toString()),
-      finalUrl: url.toString(),
-      bytes: result.body.length,
-      title: titleMatch ? titleMatch[1].trim() : null,
-    };
+    const result = await requestOnceImpl(url, deadline, kind);
+    if (!result.redirect) return { ...result, url };
+    if (hop < MAX_REDIRECTS) url = validateUrl(new URL(result.redirect, url).toString());
   }
   throw importError("Too many redirects.");
 }
 
+/**
+ * @returns {Promise<{ html: string, finalUrl: string, bytes: number, title: string | null }>}
+ */
+async function importFromUrl(rawUrl, { requestOnceImpl = requestOnce } = {}) {
+  const { body, contentType, url } = await fetchPublic(rawUrl, HTML_PAGE, requestOnceImpl);
+  const text = decodeBody(body, contentType);
+  const titleMatch = /<title[^>]*>([^<]{1,200})<\/title>/i.exec(text);
+  return {
+    html: absolutizeHtml(text, url.toString()),
+    finalUrl: url.toString(),
+    bytes: body.length,
+    title: titleMatch ? titleMatch[1].trim() : null,
+  };
+}
+
+/** @returns {Promise<{ buffer: Buffer, mimeType: string }>} */
+async function fetchImage(rawUrl, { requestOnceImpl = requestOnce } = {}) {
+  const { body, contentType } = await fetchPublic(rawUrl, IMAGE_FILE, requestOnceImpl);
+  return { buffer: body, mimeType: contentType.split(";")[0].trim() };
+}
+
 module.exports = {
   importFromUrl,
+  fetchImage,
   validateUrl,
   isBlockedAddress,
   resolvePublicAddress,
