@@ -264,6 +264,12 @@ async function listPublicBlogs({ page, limit, category } = {}) {
   const current = Math.min(10000, Math.max(1, Math.trunc(Number(page)) || 1));
   const where = liveWhere();
   if (category) where.category = String(category);
+  const live = await getBlogPostModel().findAll({
+    where: liveWhere(),
+    attributes: ["category"],
+    group: ["category"],
+    raw: true,
+  });
   const { rows, count } = await getBlogPostModel().findAndCountAll({
     where,
     attributes: { exclude: ["body"] },
@@ -276,6 +282,8 @@ async function listPublicBlogs({ page, limit, category } = {}) {
     page: current,
     totalPages: Math.max(1, Math.ceil(count / size)),
     totalItems: count,
+    /** Categories with at least one live post, in the usual order. */
+    categories: [...CATEGORIES].filter((key) => live.some((row) => row.category === key)),
   };
 }
 

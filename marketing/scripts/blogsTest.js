@@ -116,6 +116,7 @@ async function run() {
     // Lists + sitemap
     const list = await api("GET", "/public/blogs?category=recipes&limit=50", undefined, false);
     check(list.data.items.some((p) => p.slug === `${PREFIX}-one`) && !("body" in list.data.items[0]), "public list has the post, without its body");
+    check(list.data.categories.includes("recipes"), "list names the categories that have posts");
     const other = await api("GET", "/public/blogs?category=news&limit=50", undefined, false);
     check(!other.data.items.some((p) => p.slug === `${PREFIX}-one`), "category filter works");
     check((await api("GET", "/public/blogs?limit=abc&page=-4", undefined, false)).status === 200, "odd paging values are safe");
