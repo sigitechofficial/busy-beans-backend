@@ -1,5 +1,6 @@
 const catchAsync = require("../../utils/catchAsync");
 const blogsService = require("../services/blogs.service");
+const { importBlogArticle } = require("../services/blogImport.service");
 const { sendData, sendError } = require("../utils/httpResponses");
 
 const STATUS_BY_CODE = {
@@ -8,6 +9,12 @@ const STATUS_BY_CODE = {
   INVALID_SLUG: 400,
   SLUG_TAKEN: 409,
   SLUG_LOCKED: 409,
+  ALREADY_IMPORTED: 409,
+  NOT_AN_ARTICLE: 400,
+  IMPORT_URL_FAILED: 400,
+  IMPORT_URL_BLOCKED: 400,
+  IMPORT_URL_TIMEOUT: 400,
+  IMPORT_URL_TOO_LARGE: 400,
 };
 
 const notFound = (res) => sendError(res, 404, "Blog post not found.", "NOT_FOUND");
@@ -34,6 +41,11 @@ exports.getById = handle(async (req, res) => {
 
 exports.create = handle(async (req, res) =>
   sendData(res, 201, await blogsService.createBlog(req.body || {}, req.marketingUser)),
+);
+
+/** POST /admin/blogs/import { url }: copies one article of the old blog into a draft. */
+exports.importArticle = handle(async (req, res) =>
+  sendData(res, 201, await importBlogArticle(req.body?.url, req.marketingUser)),
 );
 
 exports.update = handle(async (req, res) => {

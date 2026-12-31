@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const { Op, UniqueConstraintError } = require("sequelize");
 const { getBlogPostModel } = require("../models/blogPost");
 const { cleanBlogHtml, blogText, codedError } = require("../utils/blogHtml");
+const { OLD_BLOG_ORIGIN, oldBlogAddress } = require("../utils/bizaiArticle");
 const { getWebsitePublicUrl } = require("../utils/publicUrls");
 const { revalidateWebsiteBlog } = require("./websiteRevalidate.service");
 
@@ -174,6 +175,7 @@ function toListItem(row) {
     featuredImageAlt: row.featuredImageAlt || undefined,
     blogPageId: row.blogPageId || "",
     readTimeMinutes: row.readTimeMinutes,
+    sourceUrl: row.sourceUrl || undefined,
     publishedAt: row.publishedAt || undefined,
     scheduledAt: row.scheduledAt || undefined,
     updatedAt: row.get("updated_at"),
@@ -186,7 +188,6 @@ function toPost(row) {
     body: row.body,
     tags: row.tags,
     seo: cleanSeo(row.seo),
-    sourceUrl: row.sourceUrl || undefined,
     publicUrl: blogUrl(row.slug) || undefined,
     createdAt: row.get("created_at"),
   };
@@ -209,6 +210,8 @@ async function createBlog(payload, actor) {
   const post = getBlogPostModel().build({
     id: `blog-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`,
     status: "draft",
+    // An imported article keeps the date it first appeared.
+    publishedAt: cleanDate(payload.firstPublishedAt, "firstPublishedAt"),
     createdBy: actor?.sub || null,
     updatedBy: actor?.sub || null,
   });
@@ -255,7 +258,7 @@ function liveWhere() {
 }
 
 function toPublicItem(row) {
-  const { id, status, blogPageId, scheduledAt, ...item } = toListItem(row);
+  const { id, status, blogPageId, scheduledAt, sourceUrl, ...item } = toListItem(row);
   return { ...item, publishedAt: row.publishedAt || row.scheduledAt };
 }
 
@@ -287,12 +290,33 @@ async function listPublicBlogs({ page, limit, category } = {}) {
   };
 }
 
+/**
+ * Imported articles link to each other by their old address. A reader gets our own page when that
+ * article is live here, and plain text when it is not.
+ */
+async function linkImportedPosts(html) {
+  if (!html.includes(OLD_BLOG_ORIGIN)) return html;
+  const LINK = /<a href="([^"]*)"[^>]*>(.*?)<\/a>/gs;
+  const addresses = [...html.matchAll(LINK)].map(([, href]) => oldBlogAddress(href)).filter(Boolean);
+  const rows = await getBlogPostModel().findAll({
+    where: { ...liveWhere(), sourceUrl: [...new Set(addresses)] },
+    attributes: ["slug", "sourceUrl"],
+  });
+  const slugs = new Map(rows.map((row) => [row.sourceUrl, row.slug]));
+  return html.replace(LINK, (link, href, text) => {
+    const address = oldBlogAddress(href);
+    if (!address) return link;
+    return slugs.has(address) ? `<a href="/blog/${slugs.get(address)}">${text}</a>` : text;
+  });
+}
+
 async function getPublicBlogBySlug(slug) {
   const row = await getBlogPostModel().findOne({
     where: { ...liveWhere(), slug: String(slug || "").trim().toLowerCase() },
   });
   if (!row) return null;
-  return { ...toPublicItem(row), body: row.body, tags: row.tags, seo: cleanSeo(row.seo), blogPageId: row.blogPageId || "" };
+  const body = await linkImportedPosts(row.body);
+  return { ...toPublicItem(row), body, tags: row.tags, seo: cleanSeo(row.seo), blogPageId: row.blogPageId || "" };
 }
 
 /** Live, indexable posts for the website sitemap. */
@@ -326,6 +350,7 @@ async function publishDueBlogs() {
 }
 
 module.exports = {
+  cleanSlug,
   listBlogs,
   getBlogById,
   createBlog,
