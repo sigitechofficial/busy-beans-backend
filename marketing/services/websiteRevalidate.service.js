@@ -59,4 +59,20 @@ function revalidateWebsiteTracking() {
   });
 }
 
-module.exports = { revalidateWebsiteLandingPage, revalidateWebsiteTracking };
+/** Blog post published, changed or removed: the website reloads it and the blog lists (fire-and-forget). */
+function revalidateWebsiteBlog(slug) {
+  const secret = String(process.env.WEBSITE_REVALIDATE_SECRET || "").trim();
+  const endpoint = getRevalidateEndpoint();
+  if (!secret || !endpoint || !slug) return;
+  fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-revalidate-secret": secret },
+    body: JSON.stringify({ scope: "blog", slug }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  }).catch((error) => {
+    // eslint-disable-next-line no-console
+    console.warn(`[marketing] website blog revalidate for "${slug}" failed: ${error.message}`);
+  });
+}
+
+module.exports = { revalidateWebsiteLandingPage, revalidateWebsiteTracking, revalidateWebsiteBlog };

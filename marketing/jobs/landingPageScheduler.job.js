@@ -9,6 +9,7 @@ const { syncPaidOrders } = require("../services/orderAttribution.service");
 const { runRollupCycle: runPageStatsRollup } = require("../services/pageStats.service");
 const { purgeOldConsent } = require("../services/consentLog.service");
 const { purgeOldPiiAccess } = require("../services/piiAccess.service");
+const { publishDueBlogs } = require("../services/blogs.service");
 
 let lastConsentPurgeAt = 0;
 
@@ -113,6 +114,10 @@ async function runLandingPageSchedulerCycle() {
   try {
     const published = await runScheduledPublishCycle();
     const unpublished = await runScheduledUnpublishCycle();
+    await publishDueBlogs().catch((error) => {
+      // eslint-disable-next-line no-console
+      console.error("[marketing:scheduler] blog publishing failed:", error.message);
+    });
     const orders = await runOrderRevenueSync();
     if (orders) {
       // eslint-disable-next-line no-console
