@@ -559,36 +559,33 @@ exports.dataForEmailAndNotifications = async (
     output,
   );
 
-  const or = [{ accountId: 1 }];
+  // The devices of the main admin and of this order's own supplier, local partner and customer.
+  // An id the order does not have gives an empty list: a token row has only one of these ids, so
+  // comparing two missing ids would pick everybody else's devices.
+  const owners = {
+    accountId: 1,
+    supplierId: output?.supplierId,
+    salesRepId: output?.salesRepId,
+    userId: orderType == "customer" ? output?.userId : null,
+  };
+  const tokens = await deviceToken.findAll({
+    where: {
+      [Op.or]: Object.entries(owners)
+        .filter(([, id]) => id)
+        .map(([key, id]) => ({ [key]: id })),
+    },
+  });
+  const tokensOf = (key) =>
+    owners[key]
+      ? tokens
+          .filter((t) => t.tokenId && Number(t[key]) === Number(owners[key]))
+          .map((t) => t.tokenId)
+      : [];
 
-  if (output?.supplierId) {
-    or.push({ supplierId: output.supplierId });
-  } else if (output?.salesRepId) {
-    or.push({ salesRepId: output.salesRepId });
-  } else if (output?.userId) {
-    or.push({ salesRepId: output.userId });
-  }
-
-  const tokenCondition = { [Op.or]: or };
-
-  const dvtokens = await deviceToken.findAll({ where: tokenCondition });
-
-  // Now split them into 4 arrays
-  const adminTokens = dvtokens
-    .filter((t) => t.accountId === 1)
-    .map((t) => t.tokenId);
-
-  const userTokens = dvtokens
-    .filter((t) => t.userId === order.userId)
-    .map((t) => t.tokenId);
-
-  const supplierTokens = dvtokens
-    .filter((t) => t.supplierId === order.supperId)
-    .map((t) => t.tokenId);
-
-  const salesRepTokens = dvtokens
-    .filter((t) => t.salesRepId === order.salesRepId)
-    .map((t) => t.tokenId);
+  const adminTokens = tokensOf("accountId");
+  const userTokens = tokensOf("userId");
+  const supplierTokens = tokensOf("supplierId");
+  const salesRepTokens = tokensOf("salesRepId");
 
   output.localPatnerCommission =
     orderType == "customer"
