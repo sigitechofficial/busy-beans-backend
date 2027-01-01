@@ -1,4 +1,6 @@
 const { getLandingPageModel } = require("../models/landingPage");
+const { getBlogPostModel } = require("../models/blogPost");
+const { getMediaAssetModel } = require("../models/mediaAsset");
 const { parseJsonField } = require("./jsonField");
 
 async function getAllLandingPagesWithSections() {
@@ -38,8 +40,22 @@ function walkSections(sections, handlers) {
   }
 }
 
+/** Adds blog posts to the map: they reference media by file address, not by id. */
+async function addBlogMediaUsage(map) {
+  const posts = await getBlogPostModel().findAll({ attributes: ["body", "featuredImageUrl", "seo"] });
+  if (!posts.length) return;
+  const assets = await getMediaAssetModel().findAll({ attributes: ["id", "url"] });
+  const texts = posts.map((post) => [post.body, post.featuredImageUrl, post.seo?.ogImageUrl].join("\n"));
+  for (const { id, url } of assets) {
+    // The file name is random and unique, and stays the same if the host changes.
+    const fileName = String(url || "").split("/").pop();
+    const count = fileName ? texts.filter((text) => text.includes(fileName)).length : 0;
+    if (count) map[id] = (map[id] || 0) + count;
+  }
+}
+
 /**
- * Returns map of mediaId -> number of landing pages referencing it.
+ * Returns map of mediaId -> number of landing pages and blog posts referencing it.
  */
 async function getMediaUsageMap() {
   const pages = await getAllLandingPagesWithSections();
@@ -58,6 +74,7 @@ async function getMediaUsageMap() {
       map[id] = (map[id] || 0) + 1;
     });
   }
+  await addBlogMediaUsage(map);
 
   return map;
 }
