@@ -1,6 +1,7 @@
 const { Op, literal } = require("sequelize");
 
 const AppError = require("../utils/appError");
+const { isCancelledOrder, cancelledOrderError } = require("../utils/cancelledOrder");
 const {
   order,
   checkoutBatch,
@@ -46,6 +47,7 @@ async function loadOrdersForMultiCheckout(orderIds, authenticatedUserId) {
       "totalBill",
       "invoiceNumber",
       "invoiceDate",
+      "statusId",
       "paymentStatus",
       "paymentIntentId",
       "invoiceId",
@@ -134,6 +136,8 @@ function validateMultiInvoiceHomogeneity(orders) {
     );
   }
 
+  const cancelled = orders.filter(isCancelledOrder);
+  if (cancelled.length) throw cancelledOrderError(cancelled);
 
   const userIds = [...new Set(orders.map((o) => String(o.userId)))];
   if (userIds.length !== 1) {
