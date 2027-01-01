@@ -1,11 +1,26 @@
 const admin = require('firebase-admin');
-const serviceAccount = require('../firebase.json');
 // const { pushNotification } = require('../models')
 
-// Initialize Firebase Admin SDK using the service account JSON file
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-});
+// On AWS the service-account key comes from Secrets Manager (busybeans/<env>/firebase) through
+// FIREBASE_SERVICE_ACCOUNT. Never commit a key: this repository is public, and a key that Google
+// finds in public gets disabled. Without the variable, firebase.json is used as before.
+const firebaseCredential = () => {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+    try {
+      return admin.credential.cert(
+        JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT),
+      );
+    } catch (error) {
+      // The message of a JSON error can quote the key, so it is not logged.
+      console.error(
+        'FIREBASE_SERVICE_ACCOUNT is not a valid key; using firebase.json',
+      );
+    }
+  }
+  return admin.credential.cert(require('../firebase.json'));
+};
+
+admin.initializeApp({ credential: firebaseCredential() });
 
 // Function to send notification using Firebase Admin SDK
 module.exports = async function Throw(
@@ -49,7 +64,14 @@ module.exports = async function Throw(
     if (to && to.length > 0) {
       console.log('🚀 ~ Throw ~ to: Not-Empty');
       const response = await admin.messaging().sendEachForMulticast(message);
-      console.log('Successfully sent message:', response);
+      const errors = {};
+      for (const { error } of response.responses) {
+        if (error) errors[error.code] = (errors[error.code] || 0) + 1;
+      }
+      console.log(
+        `Push notification: ${response.successCount} sent, ${response.failureCount} failed`,
+        response.failureCount ? errors : '',
+      );
     }
   } catch (error) {
     console.error('Error sending message:', error);
