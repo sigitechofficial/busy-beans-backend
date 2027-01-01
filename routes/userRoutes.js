@@ -40,6 +40,9 @@ const {
   signupRateLimiter,
   loginRateLimiter,
   forgotPasswordRateLimiter,
+  otpVerifyRateLimiter,
+  codeResendRateLimiter,
+  resetPasswordRateLimiter,
 } = require("../middlewares/loginRateLimit");
 const {
   setTemporaryBlockContext,
@@ -336,7 +339,7 @@ router.post("/logout", authController.logout);
  *       400:
  *         description: Invalid OTP
  */
-router.post("/otp/verfication", authController.otpVerification);
+router.post("/otp/verfication", otpVerifyRateLimiter, authController.otpVerification);
 
 /**
  * @swagger
@@ -392,7 +395,7 @@ router.post(
  *       200:
  *         description: Password reset successful
  */
-router.post("/reset-password", authController.resetPassword);
+router.post("/reset-password", resetPasswordRateLimiter, authController.resetPassword);
 
 /**
  * @swagger
@@ -423,7 +426,7 @@ router.post("/reset-password", authController.resetPassword);
  *       200:
  *         description: OTP resent successfully
  */
-router.post("/resend-otp/:type", authController.resendOtp);
+router.post("/resend-otp/:type", codeResendRateLimiter, authController.resendOtp);
 
 /**
  * @swagger
