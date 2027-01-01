@@ -35,6 +35,7 @@ const {
   priceInvoiceLines,
 } = require("../../utils/invoiceLinePricing");
 const { ensurePayToken, payUrl } = require("../../utils/payLink");
+const { isCancelledOrder, cancelledOrderError } = require("../../utils/cancelledOrder");
 const { logOrderActivity, money: activityMoney } = require("../../utils/orderActivity");
 const {
   verifyInvoicePayment,
@@ -385,6 +386,9 @@ exports.fetchInvoice = catchAsync(async (req, res, next) => {
     }
   }
 
+  // After the paid checks: a payment that already went through is still recorded above.
+  if (isCancelledOrder(details)) return next(cancelledOrderError(details));
+
   const preSession = {
     invoiceId: details.invoiceId,
     hostedInvoiceUrl: details.hostedInvoiceUrl,
@@ -465,6 +469,8 @@ exports.createPaymentIntentForUser = catchAsync(async (req, res, next) => {
       data: {},
     });
   }
+
+  if (isCancelledOrder(details)) return next(cancelledOrderError(details));
 
   try {
     const paymentIntent = await Stripe.paymentIntentForWebsitePayments({
