@@ -208,6 +208,28 @@ async function run() {
   check(r.status === 200 && r.json?.status === "already-paid" && !Object.keys(r.json?.data || {}).length, `paid invoice without code says "already paid" and shows nothing else (got ${r.status} ${JSON.stringify(r.json)})`);
   const oLegacyNoDate = await makeOrder({ userId: B.id, payLinkLegacy: true });
   check(passedGate(await fetchInvoice(oLegacyNoDate.id, {})), "old link to an order without invoice date (copied from the website) still works");
+  // Cancelled orders (status 6): nothing can start a payment, but one that is already paid still says so.
+  const saysCancelled = (res, id) => res.status === 409 && res.json?.message?.includes(`#${id}`) && res.json.message.includes("cancelled") && !res.json?.data;
+  const oCancelled = await makeOrder({ userId: A.id, invoiceDate: new Date(), statusId: 6, payToken: newPayToken() });
+  const oNormal = await makeOrder({ userId: A.id, invoiceDate: new Date(), statusId: 1 });
+  const oNormal2 = await makeOrder({ userId: A.id, invoiceDate: new Date(), statusId: 5 });
+  const asOwner = (id) => call(`/api/v1/admin/order-management/fetch-invoice/${id}`, { token: tA, method: "POST", body: { orderType: "customer" } });
+  const payTogether = (...orderIds) => call(`/api/v1/users/multi-invoice-checkout/fetch`, { token: tA, method: "POST", body: { orderIds } });
+  r = await asOwner(oCancelled.id);
+  check(saysCancelled(r, oCancelled.id), `owner cannot pay a cancelled order (got ${r.status} ${r.json?.message})`);
+  r = await fetchInvoice(oCancelled.id, { t: oCancelled.payToken });
+  check(saysCancelled(r, oCancelled.id), `the emailed link of a cancelled order cannot pay (got ${r.status})`);
+  check((await fetchInvoice(oCancelled.id, {})).status === 404, "a guest without the code still learns nothing about a cancelled order");
+  r = await call(`/api/v1/users/invoices/${oCancelled.id}/create-payment-intent`, { token: tA, method: "POST", body: {} });
+  check(saysCancelled(r, oCancelled.id), `no in-page card payment for a cancelled order (got ${r.status})`);
+  r = await payTogether(oNormal.id, oCancelled.id);
+  check(saysCancelled(r, oCancelled.id) && !r.json.message.includes(`#${oNormal.id}`), `paying together refuses and names only the cancelled order (got ${r.status} ${r.json?.message})`);
+  check(!(await orderRow(oCancelled.id)).invoiceId && (await orderRow(oCancelled.id)).paymentStatus === "pending", "a refused payment leaves the cancelled order as it was");
+  check((await asOwner(oNormal.id)).status !== 409 && passedGate(await asOwner(oNormal2.id)), "orders that are not cancelled still go on to Stripe");
+  check((await payTogether(oNormal.id, oNormal2.id)).status !== 409, "orders that are not cancelled can still be paid together");
+  const oCancelledPaid = await makeOrder({ userId: A.id, invoiceDate: new Date(), statusId: 6, paymentStatus: "done" });
+  r = await asOwner(oCancelledPaid.id);
+  check(r.status === 200 && r.json?.status === "already-paid", `a cancelled order that is already paid says "already paid" (got ${r.status})`);
   // In-page card payment needs a login (always has); a signed-in customer on an old link still passes.
   r = await call(`/api/v1/users/invoices/${oLegacy.id}/create-payment-intent`, { token: tA, method: "POST", body: {} });
   check(passedGate(r), `old link: in-page card payment still starts for a signed-in customer without a code (got ${r.status})`);
